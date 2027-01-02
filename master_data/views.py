@@ -1099,14 +1099,32 @@ def request_type_delete(request, pk):
 
 
 # ==========================================
-# 7. AGREEMENT TYPES (/settings/agreements)
+# 7. AGREEMENT SETTINGS (/settings/agreements)
+#    Tab 1: Agreement Types | Tab 2: Position Options | Tab 3: Configurable Fields
 # ==========================================
 
 @login_required
 @require_permission('settings:agreements/manage')
 def agreements_settings_view(request):
-    agreements = AgreementType.objects.filter(is_active=True).order_by('id')
-    return render(request, 'settings/agreements_settings.html', {'agreements': agreements})
+    from activities.models import AgreementPositionOption
+    active_tab = (request.GET.get('tab') or 'types').strip().lower()
+    if active_tab not in ('types', 'positions', 'fields'):
+        active_tab = 'types'
+
+    agreements = AgreementType.objects.filter(is_active=True).annotate(
+        usage_count=Count('agreements')
+    ).order_by('id')
+    positions = AgreementPositionOption.objects.annotate(
+        usage_count=Count('agreements')
+    ).order_by('order', 'id')
+    field_settings = SettingsService.get_agreement_field_settings(force_refresh=True, request=request)
+
+    return render(request, 'settings/agreements_settings.html', {
+        'active_tab': active_tab,
+        'agreements': agreements,
+        'positions': positions,
+        'field_settings': field_settings,
+    })
 
 
 @login_required
@@ -1118,7 +1136,23 @@ def agreement_create(request):
             messages.error(request, "نوع الاتفاقية حقل إلزامي.")
             return redirect('agreements_settings')
 
-        AgreementType.objects.create(name=name)
+        if AgreementType.objects.filter(name__iexact=name).exists():
+            messages.error(request, f"نوع الاتفاقية '{name}' موجود بالفعل.")
+            return redirect('agreements_settings')
+
+        obj = AgreementType.objects.create(name=name)
+        from accounts.services import AuditLogService
+        AuditLogService.log(
+            action_type='SETTINGS_UPDATED',
+            module='settings',
+            actor=request.user,
+            record_id=obj.id,
+            record_name=obj.name,
+            new_values={'name': obj.name},
+            description=f"إضافة نوع اتفاقية: {obj.name}",
+            status='SUCCESS',
+            request=request,
+        )
         messages.success(request, f"تم إضافة نوع الاتفاقية '{name}' بنجاح.")
         return redirect('agreements_settings')
 
@@ -1134,9 +1168,26 @@ def agreement_edit(request, pk):
         if not name:
             messages.error(request, "نوع الاتفاقية حقل إلزامي.")
             return redirect('agreements_settings')
+        if AgreementType.objects.filter(name__iexact=name).exclude(pk=agreement.pk).exists():
+            messages.error(request, f"نوع الاتفاقية '{name}' موجود بالفعل.")
+            return redirect('agreements_settings')
 
+        prev_name = agreement.name
         agreement.name = name
         agreement.save()
+        from accounts.services import AuditLogService
+        AuditLogService.log(
+            action_type='SETTINGS_UPDATED',
+            module='settings',
+            actor=request.user,
+            record_id=agreement.id,
+            record_name=agreement.name,
+            previous_values={'name': prev_name},
+            new_values={'name': agreement.name},
+            description=f"تحديث نوع الاتفاقية: {prev_name} -> {agreement.name}",
+            status='SUCCESS',
+            request=request,
+        )
         messages.success(request, f"تم تحديث نوع الاتفاقية '{name}' بنجاح.")
         return redirect('agreements_settings')
 
@@ -1169,6 +1220,266 @@ def agreement_delete(request, pk):
     )
     messages.success(request, f"تم حذف نوع الاتفاقية '{name}' بنجاح.")
     return redirect('agreements_settings')
+
+
+@login_required
+@require_POST
+@require_permission('settings:agreements/manage')
+def agreement_position_create(request):
+    from django.urls import reverse
+    from django.utils.text import slugify
+    from activities.models import AgreementPositionOption
+    from accounts.services import AuditLogService
+
+    name = (request.POST.get('name') or '').strip()
+    if not name:
+        messages.error(request, "اسم خيار موقف الاتفاقية مطلوب.")
+        return redirect(f"{reverse('agreements_settings')}?tab=positions")
+    if AgreementPositionOption.objects.filter(name__iexact=name).exists():
+        messages.error(request, f"خيار موقف الاتفاقية '{name}' موجود بالفعل.")
+        return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+    raw_order = (request.POST.get('order') or '').strip()
+    try:
+        order_val = max(0, int(raw_order)) if raw_order else ((AgreementPositionOption.objects.count() + 1) * 10)
+    except ValueError:
+        order_val = (AgreementPositionOption.objects.count() + 1) * 10
+
+    base_code = slugify(name, allow_unicode=False).replace('-', '_')[:45] or f"pos_{AgreementPositionOption.objects.count() + 1}"
+    code = base_code
+    idx = 2
+    while AgreementPositionOption.objects.filter(code=code).exists():
+        code = f"{base_code[:40]}_{idx}"
+        idx += 1
+
+    opt = AgreementPositionOption.objects.create(code=code, name=name, is_active=True, order=order_val)
+    AuditLogService.log(
+        action_type='SETTINGS_UPDATED',
+        module='settings',
+        actor=request.user,
+        record_id=opt.id,
+        record_name=opt.name,
+        new_values={'code': opt.code, 'name': opt.name, 'order': opt.order, 'is_active': True},
+        description=f"إضافة خيار موقف اتفاقية: {opt.name}",
+        status='SUCCESS',
+        request=request,
+    )
+    messages.success(request, f"تم إضافة خيار موقف الاتفاقية '{opt.name}' بنجاح.")
+    return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+
+@login_required
+@require_POST
+@require_permission('settings:agreements/manage')
+def agreement_position_edit(request, pk):
+    from django.urls import reverse
+    from activities.models import AgreementPositionOption
+    from accounts.services import AuditLogService
+
+    opt = get_object_or_404(AgreementPositionOption, pk=pk)
+    name = (request.POST.get('name') or '').strip()
+    if not name:
+        messages.error(request, "اسم خيار موقف الاتفاقية مطلوب.")
+        return redirect(f"{reverse('agreements_settings')}?tab=positions")
+    if AgreementPositionOption.objects.filter(name__iexact=name).exclude(pk=opt.pk).exists():
+        messages.error(request, f"خيار موقف الاتفاقية '{name}' موجود بالفعل.")
+        return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+    raw_order = (request.POST.get('order') or '').strip()
+    prev = {'name': opt.name, 'order': opt.order}
+    opt.name = name
+    if raw_order:
+        try:
+            opt.order = max(0, int(raw_order))
+        except ValueError:
+            pass
+    opt.save()
+    AuditLogService.log(
+        action_type='SETTINGS_UPDATED',
+        module='settings',
+        actor=request.user,
+        record_id=opt.id,
+        record_name=opt.name,
+        previous_values=prev,
+        new_values={'name': opt.name, 'order': opt.order},
+        description=f"تحديث خيار موقف الاتفاقية: {prev['name']} -> {opt.name}",
+        status='SUCCESS',
+        request=request,
+    )
+    messages.success(request, f"تم تحديث خيار موقف الاتفاقية '{opt.name}' بنجاح.")
+    return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+
+@login_required
+@require_POST
+@require_permission('settings:agreements/manage')
+def agreement_position_toggle(request, pk):
+    from django.urls import reverse
+    from activities.models import AgreementPositionOption
+    from accounts.services import AuditLogService
+
+    opt = get_object_or_404(AgreementPositionOption, pk=pk)
+    prev_state = opt.is_active
+    opt.is_active = not opt.is_active
+    opt.save(update_fields=['is_active', 'updated_at'])
+    AuditLogService.log(
+        action_type='SETTINGS_UPDATED',
+        module='settings',
+        actor=request.user,
+        record_id=opt.id,
+        record_name=opt.name,
+        previous_values={'is_active': prev_state},
+        new_values={'is_active': opt.is_active},
+        description=f"{'تفعيل' if opt.is_active else 'تعطيل'} خيار موقف الاتفاقية: {opt.name}",
+        status='SUCCESS',
+        request=request,
+    )
+    messages.success(request, f"تم {'تفعيل' if opt.is_active else 'تعطيل'} خيار '{opt.name}' بنجاح (مع حفظ الاتفاقيات التاريخية).")
+    return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+
+@login_required
+@require_POST
+@require_permission('settings:agreements/manage')
+def agreement_position_reorder(request, pk):
+    from django.urls import reverse
+    from activities.models import AgreementPositionOption
+    from accounts.services import AuditLogService
+
+    direction = (request.POST.get('direction') or '').strip().lower()
+    items = list(AgreementPositionOption.objects.order_by('order', 'id'))
+    idx = next((i for i, x in enumerate(items) if x.pk == pk), None)
+    if idx is None or direction not in ('up', 'down'):
+        return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+    swap_idx = idx - 1 if direction == 'up' else idx + 1
+    if 0 <= swap_idx < len(items):
+        items[idx], items[swap_idx] = items[swap_idx], items[idx]
+        for pos, obj in enumerate(items, start=1):
+            new_ord = pos * 10
+            if obj.order != new_ord:
+                obj.order = new_ord
+                obj.save(update_fields=['order', 'updated_at'])
+        AuditLogService.log(
+            action_type='SETTINGS_UPDATED',
+            module='settings',
+            actor=request.user,
+            record_id=pk,
+            record_name='agreement_positions_order',
+            new_values={'ordered_ids': [o.pk for o in items]},
+            description="تغيير ترتيب خيارات موقف الاتفاقية",
+            status='SUCCESS',
+            request=request,
+        )
+        messages.success(request, "تم تحديث ترتيب خيارات موقف الاتفاقية.")
+    return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+
+@login_required
+@require_POST
+@require_permission('settings:agreements/manage')
+def agreement_position_delete(request, pk):
+    from django.urls import reverse
+    from activities.models import AgreementPositionOption
+    from accounts.services import AuditLogService
+
+    opt = get_object_or_404(AgreementPositionOption, pk=pk)
+    name = opt.name
+    opt_id = opt.id
+    try:
+        opt.delete()
+    except ProtectedError:
+        messages.error(request, f"لا يمكن حذف خيار '{name}' لارتباطه باتفاقيات قائمة. يمكنك تعطيله بدلاً من الحذف للحفاظ على السجل التاريخي.")
+        return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+    AuditLogService.log(
+        action_type='SETTINGS_UPDATED',
+        module='settings',
+        actor=request.user,
+        record_id=opt_id,
+        record_name=name,
+        description=f"حذف خيار موقف الاتفاقية: {name}",
+        status='SUCCESS',
+        request=request,
+    )
+    messages.success(request, f"تم حذف خيار موقف الاتفاقية '{name}' بنجاح.")
+    return redirect(f"{reverse('agreements_settings')}?tab=positions")
+
+
+@login_required
+@require_POST
+@require_permission('settings:agreements/manage')
+def agreement_fields_save(request):
+    from django.db import transaction
+    from django.urls import reverse
+    from accounts.services import AuditLogService
+
+    fields = SettingsService.get_agreement_field_settings(force_refresh=True, request=request)
+    prev_snapshot = {}
+    new_snapshot = {}
+    changes = []
+
+    with transaction.atomic():
+        for fs in fields:
+            k = fs.field_key
+            prev_row = {
+                'label_ar': fs.label_ar,
+                'help_text': fs.help_text,
+                'is_enabled': fs.is_enabled,
+                'is_required': fs.is_required,
+                'order': fs.order,
+            }
+            new_label = (request.POST.get(f'label_{k}') or '').strip() or fs.label_ar
+            new_help = (request.POST.get(f'help_{k}') or '').strip()[:255]
+            raw_ord = (request.POST.get(f'order_{k}') or '').strip()
+            try:
+                new_order = max(0, int(raw_ord)) if raw_ord else fs.order
+            except ValueError:
+                new_order = fs.order
+
+            if fs.is_core:
+                new_enabled = True
+                new_required = True
+            else:
+                new_enabled = request.POST.get(f'enabled_{k}') in ('1', 'on', 'true', 'yes')
+                new_required = new_enabled and (request.POST.get(f'required_{k}') in ('1', 'on', 'true', 'yes'))
+
+            new_row = {
+                'label_ar': new_label[:120],
+                'help_text': new_help,
+                'is_enabled': new_enabled,
+                'is_required': new_required,
+                'order': new_order,
+            }
+            if prev_row != new_row:
+                prev_snapshot[k] = prev_row
+                new_snapshot[k] = new_row
+                changes.append(k)
+                fs.label_ar = new_row['label_ar']
+                fs.help_text = new_row['help_text']
+                fs.is_enabled = new_row['is_enabled']
+                fs.is_required = new_row['is_required']
+                fs.order = new_row['order']
+                fs.updated_by = request.user
+                fs.save()
+
+    if changes:
+        SettingsService.clear_cache()
+        AuditLogService.log(
+            action_type='SETTINGS_UPDATED',
+            module='settings',
+            actor=request.user,
+            record_name='agreement_field_settings',
+            previous_values=prev_snapshot,
+            new_values=new_snapshot,
+            description=f"تحديث إعدادات حقول الاتفاقيات ({', '.join(changes)})",
+            status='SUCCESS',
+            request=request,
+        )
+        messages.success(request, f"تم حفظ إعدادات حقول الاتفاقيات بنجاح ({len(changes)} حقول محدثة).")
+    else:
+        messages.info(request, "لم يتم إجراء أي تغييرات على إعدادات الحقول.")
+    return redirect(f"{reverse('agreements_settings')}?tab=fields")
 
 
 # ==========================================

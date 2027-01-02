@@ -17,6 +17,7 @@ urlpatterns = [
     path('agreements/create/', views.agreement_create, name='agreement_create'),
     path('agreements/export/', views.agreements_export, name='agreements_export'),
     path('agreements/<int:pk>/', views.agreement_detail, name='agreement_detail'),
+    path('agreements/<int:pk>/pdf/', views.agreement_pdf, name='agreement_pdf'),
     path('agreements/<int:pk>/edit/', views.agreement_edit, name='agreement_edit'),
     path('agreements/<int:pk>/delete/', views.agreement_delete, name='agreement_delete'),
     path('agreements/<int:pk>/action/<str:action>/', views.agreement_action, name='agreement_action'),

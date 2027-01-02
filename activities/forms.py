@@ -1,51 +1,127 @@
+from decimal import Decimal
 from django import forms
+from django.db.models import Q
 from django.utils import timezone
-from .models import Agreement, Visit, PlannedVisitItem, VisitSampleItem, VisitTemplate, VisitTemplateQuestion
+from .models import (
+    Agreement, AgreementPositionOption, Visit, PlannedVisitItem,
+    VisitSampleItem, VisitTemplate, VisitTemplateQuestion,
+)
 from contacts.models import Contact
 
 
 class AgreementForm(forms.ModelForm):
+    """
+    Settings-driven ModelForm for `activities.Agreement`.
+    Dynamically applies `AgreementFieldSetting` visibility, required flags, and labels
+    for scalar fields (`title`, `type`, `position`, `amount`, `date`, `description`),
+    while multi-client (`related_contacts`) and multi-product (`AgreementProductItem`)
+    relationships are validated & persisted atomically via `AgreementService`.
+    """
     class Meta:
         model = Agreement
-        fields = ['customer', 'title', 'type', 'amount', 'date', 'description']
+        fields = ['title', 'type', 'position', 'amount', 'date', 'description']
         widgets = {
-            'customer': forms.Select(attrs={
-                'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500',
-                'data-smart-select': 'true',
-                'data-search-url': '/contacts/api/search/',
-                'data-search-placeholder': 'ابحث باسم العميل أو الكود أو المنطقة...',
+            'title': forms.TextInput(attrs={
+                'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]',
+                'placeholder': 'عنوان الاتفاقية',
             }),
-            'title': forms.TextInput(attrs={'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500', 'placeholder': 'عنوان الاتفاقية'}),
-            'type': forms.Select(attrs={'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500'}),
-            'amount': forms.NumberInput(attrs={'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:ring-1 focus:ring-brand-500', 'step': '0.01', 'min': '0.01', 'dir': 'ltr'}),
-            'date': forms.DateInput(attrs={'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500', 'type': 'date'}),
-            'description': forms.Textarea(attrs={'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500', 'rows': 4, 'placeholder': 'تفاصيل وشروط الاتفاقية...'}),
+            'type': forms.Select(attrs={
+                'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]',
+            }),
+            'position': forms.Select(attrs={
+                'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]',
+            }),
+            'amount': forms.NumberInput(attrs={
+                'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]',
+                'step': '0.01',
+                'min': '0',
+                'dir': 'ltr',
+            }),
+            'date': forms.DateInput(attrs={
+                'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]',
+                'type': 'date',
+            }),
+            'description': forms.Textarea(attrs={
+                'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-sm leading-relaxed focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]',
+                'rows': 5,
+                'placeholder': 'اذكر مدة الاتفاقية، الشروط، والتفاصيل الكاملة...',
+            }),
         }
 
-    def __init__(self, *args, user=None, **kwargs):
+    def __init__(self, *args, user=None, field_config=None, request=None, **kwargs):
         self.user = user
+        from master_data.services import SettingsService
+        self.field_config = field_config or SettingsService.get_agreement_field_config_map(request=request)
         super().__init__(*args, **kwargs)
-        if user:
-            from accounts.permissions import get_scoped_queryset
-            base_qs = Contact.objects.filter(is_customer=True).exclude(status='inactive')
-            scoped_qs = get_scoped_queryset(base_qs, user, 'contact')
-            selected_cust_id = (
-                (self.data.get('customer') if self.data else None)
-                or self.initial.get('customer')
-                or (self.instance.customer_id if (self.instance and self.instance.pk) else None)
-            )
-            bounded_pks = list(scoped_qs.values_list('pk', flat=True)[:100])
-            if selected_cust_id:
-                try:
-                    target_pk = int(selected_cust_id)
-                except (ValueError, TypeError):
-                    target_pk = None
-                if target_pk and target_pk not in bounded_pks:
-                    if scoped_qs.filter(pk=target_pk).exists():
-                        bounded_pks.append(target_pk)
-            self.fields['customer'].queryset = Contact.objects.filter(pk__in=bounded_pks).select_related('area', 'brick').order_by('name')
-        else:
-            self.fields['customer'].queryset = Contact.objects.none()
+
+        # Position options queryset: active options (+ saved inactive option on edit so historical value stays selectable)
+        pos_q = Q(is_active=True)
+        if self.instance and self.instance.pk and self.instance.position_id:
+            pos_q |= Q(pk=self.instance.position_id)
+        self.fields['position'].queryset = AgreementPositionOption.objects.filter(pos_q).order_by('order', 'id')
+        self.fields['position'].empty_label = '-- اختر موقف الاتفاقية --'
+        self.fields['position'].label_from_instance = (
+            lambda obj: obj.name if obj.is_active else f"{obj.name} (معطل حالياً)"
+        )
+
+        # Apply configurable labels, help_text, enabled, and required flags server-side
+        for fname in ('title', 'type', 'position', 'amount', 'date', 'description'):
+            fs = self.field_config.get(fname)
+            if fs is None:
+                continue
+            self.fields[fname].label = fs.label_ar
+            if fs.help_text:
+                self.fields[fname].help_text = fs.help_text
+            if not fs.is_enabled and not fs.is_core:
+                self.fields[fname].required = False
+            else:
+                self.fields[fname].required = True if fs.is_core else bool(fs.is_required)
+
+        # Ensure optional amount never fails when omitted
+        amt_cfg = self.field_config.get('amount')
+        if amt_cfg and (not amt_cfg.is_enabled or not amt_cfg.is_required):
+            self.fields['amount'].required = False
+
+    def clean_amount(self):
+        amt_cfg = self.field_config.get('amount')
+        enabled = bool(amt_cfg.is_enabled) if amt_cfg else True
+        required = bool(amt_cfg.is_enabled and amt_cfg.is_required) if amt_cfg else True
+        val = self.cleaned_data.get('amount')
+        if not enabled:
+            return self.instance.amount if (self.instance and self.instance.pk) else Decimal('0.00')
+        if val is None:
+            if required:
+                raise forms.ValidationError("المبلغ حقل إلزامي.")
+            return Decimal('0.00')
+        if val < Decimal('0.00'):
+            raise forms.ValidationError("لا يمكن إدخال مبلغ سالب.")
+        if required and val <= Decimal('0.00'):
+            raise forms.ValidationError("يجب أن يكون المبلغ أكبر من صفر.")
+        return val
+
+    def clean_description(self):
+        desc_cfg = self.field_config.get('description')
+        enabled = bool(desc_cfg.is_enabled) if desc_cfg else True
+        required = bool(desc_cfg.is_enabled and desc_cfg.is_required) if desc_cfg else True
+        val = (self.cleaned_data.get('description') or '').strip()
+        if not enabled:
+            return self.instance.description if (self.instance and self.instance.pk) else ''
+        if required and not val:
+            lbl = desc_cfg.label_ar if desc_cfg else 'المدة والتفاصيل'
+            raise forms.ValidationError(f"حقل «{lbl}» إلزامي.")
+        return val
+
+    def clean_position(self):
+        pos_cfg = self.field_config.get('position')
+        enabled = bool(pos_cfg.is_enabled) if pos_cfg else True
+        required = bool(pos_cfg.is_enabled and pos_cfg.is_required) if pos_cfg else True
+        val = self.cleaned_data.get('position')
+        if not enabled:
+            return self.instance.position if (self.instance and self.instance.pk) else None
+        if required and val is None:
+            lbl = pos_cfg.label_ar if pos_cfg else 'موقف الاتفاقية'
+            raise forms.ValidationError(f"حقل «{lbl}» إلزامي.")
+        return val
 
 
 class PlannedVisitItemForm(forms.ModelForm):

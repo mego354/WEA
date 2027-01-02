@@ -18,13 +18,13 @@
             {% url 'agreements_export' as export_url %}
             {% include 'components/excel_toolbar_actions.html' with export_url=export_url export_perm='activities:agreements/export' %}
 
-            <!-- Create Agreement Button -->
+            <!-- Create Agreement Button (canonical full-page dynamic form) -->
             {% if can_create_agreement %}
-            <button type="button" onclick="openCreateModal()"
-                    class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-sm transition-colors min-h-[40px]">
+            <a href="{% url 'agreement_create' %}"
+               class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-sm transition-colors min-h-[40px]">
                 <span class="material-symbols-outlined text-base">add</span>
                 <span>إضافة اتفاقية</span>
-            </button>
+            </a>
             {% endif %}
         </div>
     </div>
@@ -85,6 +85,8 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
             <form method="GET" class="flex-1 max-w-md relative">
                 {% for t in selected_types %}<input type="hidden" name="type" value="{{ t }}">{% endfor %}
+                {% for pos in selected_positions %}<input type="hidden" name="position" value="{{ pos }}">{% endfor %}
+                {% for pid in selected_product_ids %}<input type="hidden" name="product" value="{{ pid }}">{% endfor %}
                 {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
                 {% for cid in selected_customer_ids %}<input type="hidden" name="customer" value="{{ cid }}">{% endfor %}
                 {% for cr in selected_creators %}<input type="hidden" name="creator" value="{{ cr }}">{% endfor %}
@@ -165,9 +167,11 @@
                             <input type="checkbox" id="select-all" class="rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] cursor-pointer" title="تحديد الكل">
                         </th>
                         <th data-col="serial" data-col-label="رقم الاتفاقية" data-required="true" class="py-3.5 px-4 w-16">#</th>
-                        <th data-col="customer" data-col-label="عميل" data-required="true" class="py-3.5 px-4">عميل</th>
+                        <th data-col="customer" data-col-label="العملاء" data-required="true" class="py-3.5 px-4">العملاء</th>
                         <th data-col="title" data-col-label="العنوان" class="py-3.5 px-4">العنوان</th>
                         <th data-col="type" data-col-label="النوع" class="py-3.5 px-4">النوع</th>
+                        <th data-col="position" data-col-label="موقف الاتفاقية" class="py-3.5 px-4">{{ field_config.position.label_ar|default:"موقف الاتفاقية" }}</th>
+                        <th data-col="products" data-col-label="المنتجات" class="py-3.5 px-4">المنتجات</th>
                         <th data-col="amount" data-col-label="المبلغ" class="py-3.5 px-4">المبلغ</th>
                         <th data-col="date" data-col-label="التاريخ" class="py-3.5 px-4">التاريخ</th>
                         <th data-col="creator" data-col-label="المنشئ" class="py-3.5 px-4">المنشئ</th>
@@ -185,17 +189,24 @@
                             <span class="hover:text-[#27bebe]">#{{ a.serial_num }}</span>
                         </td>
                         <td data-col="customer" class="py-3 px-4">
+                            {% if a.contacts_list %}
                             <div class="flex items-center gap-2">
                                 <span class="material-symbols-outlined text-slate-400 text-base">person</span>
-                                <div>
-                                    <span class="font-bold text-slate-900 hover:text-[#27bebe] block">
-                                        {{ a.customer.name }}
-                                    </span>
-                                    {% if a.customer.code %}
-                                    <span class="text-[10px] text-slate-400 font-mono">[{{ a.customer.code }}]</span>
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="font-bold text-slate-900 hover:text-[#27bebe]">{{ a.contacts_list.0.name }}</span>
+                                        {% if a.contacts_list|length > 1 %}
+                                        <span class="px-1.5 py-0.5 rounded-full bg-teal-50 text-[#178c8c] border border-teal-200 text-[10px] font-mono font-bold">+{{ a.contacts_list|length|add:"-1" }}</span>
+                                        {% endif %}
+                                    </div>
+                                    {% if a.contacts_list.0.code %}
+                                    <span class="text-[10px] text-slate-400 font-mono">[{{ a.contacts_list.0.code }}]</span>
                                     {% endif %}
                                 </div>
                             </div>
+                            {% else %}
+                            <span class="text-slate-400">—</span>
+                            {% endif %}
                         </td>
                         <td data-col="title" class="py-3 px-4 font-medium text-slate-800 max-w-xs truncate" title="{{ a.title }}">
                             {{ a.title }}
@@ -204,6 +215,26 @@
                             <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold">
                                 {% if a.type %}{{ a.type.name }}{% else %}—{% endif %}
                             </span>
+                        </td>
+                        <td data-col="position" class="py-3 px-4">
+                            {% if a.position_display_label %}
+                            <span class="px-2 py-0.5 rounded-md bg-teal-50 text-[#178c8c] border border-teal-200/60 text-[11px] font-bold">
+                                {{ a.position_display_label }}
+                            </span>
+                            {% else %}
+                            <span class="text-slate-400">—</span>
+                            {% endif %}
+                        </td>
+                        <td data-col="products" class="py-3 px-4">
+                            {% if a.items_list %}
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold font-mono"
+                                  title="{% for it in a.items_list %}{{ it.display_product_name }} × {{ it.quantity|floatformat:0 }}{% if not forloop.last %}، {% endif %}{% endfor %}">
+                                <span class="material-symbols-outlined text-xs text-slate-400">inventory_2</span>
+                                <span>{{ a.items_list|length }} صنف</span>
+                            </span>
+                            {% else %}
+                            <span class="text-slate-400">—</span>
+                            {% endif %}
                         </td>
                         <td data-col="amount" class="py-3 px-4 font-bold text-slate-900 font-mono">
                             {{ a.amount|intcomma }} <span class="text-[10px] font-normal text-slate-500">ج.م</span>
@@ -232,6 +263,13 @@
                                         <span>عرض التفاصيل</span>
                                     </a>
                                     {% endif %}
+                                    {% if can_pdf_agreements %}
+                                    <button type="button" onclick="openAgreementPdfModal('{% url 'agreement_pdf' a.pk %}', 'اتفاقية #{{ a.serial_num }}')"
+                                            class="w-full text-right px-3.5 py-2.5 sm:py-2 hover:bg-teal-50 text-[#178c8c] flex items-center gap-2">
+                                        <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+                                        <span>طباعة PDF</span>
+                                    </button>
+                                    {% endif %}
                                     {% if a.user_can_edit %}
                                     <a href="{% url 'agreement_edit' a.pk %}" class="w-full text-right px-3.5 py-2.5 sm:py-2 hover:bg-slate-50 flex items-center gap-2">
                                         <span class="material-symbols-outlined text-base text-slate-500">edit</span>
@@ -252,7 +290,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="10" class="py-12 text-center text-slate-400">
+                        <td colspan="12" class="py-12 text-center text-slate-400">
                             <div class="flex flex-col items-center justify-center gap-2">
                                 <span class="material-symbols-outlined text-4xl text-slate-300">handshake</span>
                                 <p class="text-sm font-medium">لا توجد اتفاقيات مطابقة للبحث أو الفلتر المختار.</p>
@@ -286,6 +324,11 @@
                 {% if selected_q %}<input type="hidden" name="search" value="{{ selected_q }}">{% endif %}
 
                 {% include 'components/choice_multiselect.html' with component_id='agreements_type' field_name='type' label='نوع الاتفاقية (اختيار متعدد)' options=type_options selected_items=selected_type_items selected_values=selected_types placeholder='اختر نوع الاتفاقية...' %}
+
+                {% include 'components/choice_multiselect.html' with component_id='agreements_position' field_name='position' label='موقف الاتفاقية (اختيار متعدد)' options=position_options selected_items=selected_position_items selected_values=selected_positions placeholder='اختر موقف الاتفاقية...' %}
+
+                {% url 'catalog_products_search_api' as agreements_prod_search_url %}
+                {% include 'components/choice_multiselect.html' with component_id='agreements_product' field_name='product' label='المنتج (اختيار متعدد)' search_url=agreements_prod_search_url selected_items=selected_product_items selected_values=selected_product_ids placeholder='ابحث عن منتج...' %}
 
                 {% url 'customers_search_api' as agreements_cust_search_url %}
                 {% include 'components/choice_multiselect.html' with component_id='agreements_customer' field_name='customer' label='العميل (اختيار متعدد)' search_url=agreements_cust_search_url selected_items=selected_customer_items selected_values=selected_customer_ids placeholder='ابحث عن العميل...' %}
@@ -338,77 +381,7 @@
             </form>
 </aside>
 
-<!-- Create Agreement Modal -->
-<div id="create-modal" class="fixed inset-0 z-50 overflow-y-auto hidden" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-    <div class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:p-0">
-        <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity" onclick="closeCreateModal()"></div>
-        <div class="inline-block align-bottom bg-white rounded-2xl text-right overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
-            <div class="bg-[#27bebe] px-6 py-4 flex items-center justify-between text-white">
-                <h3 class="text-base font-bold">إضافة اتفاقية جديدة</h3>
-                <button type="button" onclick="closeCreateModal()" class="text-white/80 hover:text-white">
-                    <span class="material-symbols-outlined text-xl">close</span>
-                </button>
-            </div>
-            <form method="POST" id="modal-agreement-form" onsubmit="return handleModalAgreementSubmit(event)" class="p-6 space-y-4">
-                {% csrf_token %}
-                <input type="hidden" name="create_agreement" value="1">
-
-                <!-- Customer Selection -->
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">العميل *</label>
-                    {{ form.customer }}
-                </div>
-
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان *</label>
-                    {{ form.title }}
-                </div>
-
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1.5">النوع *</label>
-                        {{ form.type }}
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1.5">المبلغ (ج.م) *</label>
-                        {{ form.amount }}
-                    </div>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">التاريخ *</label>
-                    {{ form.date }}
-                </div>
-
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">الشروط والتفاصيل</label>
-                    {{ form.description }}
-                </div>
-
-                <div class="pt-4 flex gap-2">
-                    <button type="submit" class="flex-1 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
-                        حفظ الاتفاقية
-                    </button>
-                    <button type="button" onclick="closeCreateModal()" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">
-                        إلغاء
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
 <script>
-function openCreateModal() {
-    document.getElementById('create-modal').classList.remove('hidden');
-    if (window.ERPSmartSelect) {
-        window.ERPSmartSelect.initAll(document.getElementById('create-modal'));
-    }
-}
-function closeCreateModal() {
-    document.getElementById('create-modal').classList.add('hidden');
-}
-
 // Table Selection & Bulk Status Logic
 const selectAll = document.getElementById('select-all');
 const checkboxes = document.querySelectorAll('.agreement-checkbox');
@@ -485,16 +458,6 @@ function submitBulkStatus(statusVal) {
     });
 
     form.submit();
-}
-
-function handleModalAgreementSubmit(e) {
-    const sel = document.querySelector('#modal-agreement-form select[name="customer"]') || document.getElementById('id_customer');
-    if (!sel || !sel.value) {
-        window.ERPToast.warning('يرجى اختيار العميل أولاً لحفظ الاتفاقية.');
-        if (e) e.preventDefault();
-        return false;
-    }
-    return true;
 }
 </script>
 {% endblock %}

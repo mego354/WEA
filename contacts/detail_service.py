@@ -553,12 +553,13 @@ def get_contact_purchases_bundle(
 
 
 def get_contact_agreements_page(user, contact, perms, *, page=1, per_page=10):
-    """Paginated, DataScope-enforced Agreements for this contact."""
+    """Paginated, DataScope-enforced Agreements for this contact (primary or related_contacts)."""
     if not perms['can_view_agreements_list']:
         return None
     qs = get_scoped_queryset(
-        Agreement.objects.filter(customer=contact)
-        .select_related('type', 'created_by', 'approved_by')
+        Agreement.objects.filter(Q(customer=contact) | Q(related_contacts=contact))
+        .select_related('type', 'position', 'created_by', 'approved_by')
+        .distinct()
         .order_by('-date', '-id'),
         user,
         'agreement',

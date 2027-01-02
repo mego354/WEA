@@ -323,4 +323,153 @@ function submitCollectionPdf(download) {
     window.open(window._activeCollectionPdfUrl + '?' + params.toString(), '_blank');
     closeCollectionPdfModal();
 }
+
+window._activePayrollPdfUrl = '';
+function openPayrollPdfModal(pdfUrl, title) {
+    window._activePayrollPdfUrl = pdfUrl;
+    const modal = document.getElementById('payrollPdfModal');
+    const titleEl = document.getElementById('payrollPdfModalTitle');
+    if (titleEl && title) titleEl.textContent = 'تصدير PDF — ' + title;
+    if (modal) modal.classList.remove('hidden');
+}
+function closePayrollPdfModal() {
+    const modal = document.getElementById('payrollPdfModal');
+    if (modal) modal.classList.add('hidden');
+}
+function submitPayrollPdf(download) {
+    const form = document.getElementById('payrollPdfForm');
+    if (!form || !window._activePayrollPdfUrl) return;
+    const params = new URLSearchParams();
+    const fmt = (form.querySelector('input[name="format"]:checked') || {}).value || 'detailed';
+    params.set('format', fmt);
+    form.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        params.set(cb.name, cb.checked ? '1' : '0');
+    });
+    if (download) params.set('download', '1');
+    window.open(window._activePayrollPdfUrl + '?' + params.toString(), '_blank');
+    closePayrollPdfModal();
+}
+
+window._activeAgreementPdfUrl = '';
+function openAgreementPdfModal(pdfUrl, title) {
+    window._activeAgreementPdfUrl = pdfUrl;
+    const modal = document.getElementById('agreementPdfModal');
+    const titleEl = document.getElementById('agreementPdfModalTitle');
+    if (titleEl && title) titleEl.textContent = 'طباعة PDF — ' + title;
+    if (modal) modal.classList.remove('hidden');
+}
+function closeAgreementPdfModal() {
+    const modal = document.getElementById('agreementPdfModal');
+    if (modal) modal.classList.add('hidden');
+}
+function submitAgreementPdf(download) {
+    const form = document.getElementById('agreementPdfForm');
+    if (!form || !window._activeAgreementPdfUrl) return;
+    const params = new URLSearchParams();
+    form.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        params.set(cb.name, cb.checked ? '1' : '0');
+    });
+    if (download) params.set('download', '1');
+    window.open(window._activeAgreementPdfUrl + '?' + params.toString(), '_blank');
+    closeAgreementPdfModal();
+}
 </script>
+
+<!-- Reusable Payroll Run PDF Modal -->
+<div id="payrollPdfModal" role="dialog" aria-modal="true" aria-labelledby="payrollPdfModalTitle"
+     class="fixed inset-0 z-[105] hidden bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print:hidden" dir="rtl"
+     onclick="if (event.target === this) closePayrollPdfModal();">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-[#27bebe] shrink-0">picture_as_pdf</span>
+                <span id="payrollPdfModalTitle" class="truncate">طباعة كشف المرتبات PDF</span>
+            </h3>
+            <button type="button" onclick="closePayrollPdfModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 min-w-[36px] min-h-[36px] flex items-center justify-center">
+                <span class="material-symbols-outlined text-lg">close</span>
+            </button>
+        </div>
+        <form id="payrollPdfForm" method="GET" target="_blank" class="space-y-3.5 text-xs">
+            <div class="space-y-2">
+                <span class="block font-bold text-slate-700">صيغة الكشف</span>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#27bebe] cursor-pointer transition-colors">
+                    <input type="radio" name="format" value="detailed" checked class="mt-0.5 text-[#27bebe] focus:ring-[#27bebe]">
+                    <div>
+                        <span class="block font-bold text-slate-800">مفصل — كامل الأعمدة (أفقي)</span>
+                        <span class="block text-[11px] text-slate-500 mt-0.5">يشمل كافة بنود المستحقات والاستقطاعات (D-O) والمنصرف والمتبقي</span>
+                    </div>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#27bebe] cursor-pointer transition-colors">
+                    <input type="radio" name="format" value="simple" class="mt-0.5 text-[#27bebe] focus:ring-[#27bebe]">
+                    <div>
+                        <span class="block font-bold text-slate-800">مختصر — ملخص الصرف (عمودي)</span>
+                        <span class="block text-[11px] text-slate-500 mt-0.5">الموظف، إجمالي المستحقات، الخصومات، الصافي، المنصرف، والمتبقي</span>
+                    </div>
+                </label>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                    <input type="checkbox" name="include_company_info" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <span class="font-bold text-slate-700">ترويسة الشركة</span>
+                </label>
+                <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                    <input type="checkbox" name="include_signatures" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <span class="font-bold text-slate-700">خانات التوقيعات</span>
+                </label>
+                <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer col-span-2">
+                    <input type="checkbox" name="include_notes" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <span class="font-bold text-slate-700">إظهار ملاحظات الكشف</span>
+                </label>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onclick="submitPayrollPdf(true)" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl transition-colors min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">download</span>
+                    <span>تحميل مباشر</span>
+                </button>
+                <button type="button" onclick="submitPayrollPdf(false)" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">open_in_new</span>
+                    <span>معاينة PDF</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Reusable Agreement PDF Modal -->
+<div id="agreementPdfModal" role="dialog" aria-modal="true" aria-labelledby="agreementPdfModalTitle"
+     class="fixed inset-0 z-[105] hidden bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print:hidden" dir="rtl"
+     onclick="if (event.target === this) closeAgreementPdfModal();">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-[#27bebe] shrink-0">picture_as_pdf</span>
+                <span id="agreementPdfModalTitle" class="truncate">طباعة الاتفاقية PDF</span>
+            </h3>
+            <button type="button" onclick="closeAgreementPdfModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 min-w-[36px] min-h-[36px] flex items-center justify-center">
+                <span class="material-symbols-outlined text-lg">close</span>
+            </button>
+        </div>
+        <form id="agreementPdfForm" method="GET" target="_blank" class="space-y-3.5 text-xs">
+            <div class="grid grid-cols-2 gap-2">
+                <label class="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                    <input type="checkbox" name="include_company_info" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <span class="font-bold text-slate-700">ترويسة الشركة</span>
+                </label>
+                <label class="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                    <input type="checkbox" name="include_signatures" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <span class="font-bold text-slate-700">خانات التوقيعات</span>
+                </label>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onclick="submitAgreementPdf(true)" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl transition-colors min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">download</span>
+                    <span>تحميل مباشر</span>
+                </button>
+                <button type="button" onclick="submitAgreementPdf(false)" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">open_in_new</span>
+                    <span>معاينة PDF</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>

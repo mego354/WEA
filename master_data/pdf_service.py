@@ -4,8 +4,10 @@ from decimal import Decimal
 
 from django.db.models import Sum
 from reportlab.lib import colors
+from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import (
+    KeepTogether,
     Paragraph,
     Spacer,
     Table,
@@ -1094,4 +1096,760 @@ def build_collections_list_pdf_payload(qs, f_state, fmt="simple", user=None):
         "filename_prefix": f"collections_statement_{mode}",
         "sections": sections,
     }
+
+
+def _build_styled_rtl_table(headers, raw_rows, col_widths, styles, aligns=None, has_summary_row=False):
+    """
+    Convert plain-string rows into styled `Paragraph` cells and delegate to `build_rtl_table`.
+    Summary row (when `has_summary_row=True`) renders in bold styles (`td_bold_*`).
+    """
+    col_count = len(headers)
+    eff_aligns = list(aligns) if aligns else ["C"] * col_count
+    last_idx = len(raw_rows) - 1
+    para_rows = []
+    for r_idx, row in enumerate(raw_rows):
+        is_sum = has_summary_row and r_idx == last_idx
+        p_row = []
+        for c_idx, val in enumerate(row):
+            al = eff_aligns[c_idx] if c_idx < len(eff_aligns) else "C"
+            if is_sum:
+                st = styles["td_bold_r"] if al == "R" else (styles["td_bold_l"] if al == "L" else styles["td_bold_c"])
+            else:
+                st = styles["td_r"] if al == "R" else (styles["td_l"] if al == "L" else styles["td_c"])
+            txt = "—" if val is None or str(val) == "" else str(val)
+            formatted = ar_multiline(txt) if "\n" in txt else ar(txt)
+            p_row.append(Paragraph(formatted, st))
+        para_rows.append(p_row)
+    return build_rtl_table(
+        headers,
+        para_rows,
+        col_widths,
+        styles,
+        repeat_rows=1,
+        has_summary_row=has_summary_row,
+    )
+
+
+def generate_payroll_run_pdf(run, entries, fmt="detailed", options=None, user=None):
+    """
+    Generate a branded A4 Arabic RTL PDF for a `PayrollRun` strictly scoped to the
+    supplied `entries` iterable. Reuses `master_data.pdf_core` primitives and computes
+    every KPI & summary total exclusively from `entries` so area-scoped managers never
+    see totals from employees outside their permitted DataScope.
+    Returns `(pdf_bytes, filename)`.
+    """
+    opts = {
+        "include_company_info": True,
+        "include_signatures": True,
+        "include_notes": True,
+    }
+    if options:
+        opts.update(options)
+
+    mode = "simple" if str(fmt or "").strip().lower() == "simple" else "detailed"
+    entries_list = list(entries)
+    styles = _get_styles()
+    buf = io.BytesIO()
+
+    orientation = "landscape" if mode == "detailed" else "portrait"
+    period_label = f"{run.year}-{run.month:02d}"
+    doc_title = "كشف المرتبات الشهري المفصل" if mode == "detailed" else "كشف المرتبات الشهري"
+
+    doc, content_width, canvasmaker = create_erp_pdf_doc(
+        buf,
+        title=f"{doc_title} - {run.run_code}",
+        orientation=orientation,
+        user=user,
+    )
+
+    story = []
+    extra_meta = [
+        ("الحالة", run.get_status_display()),
+        ("عدد الموظفين", str(len(entries_list))),
+    ]
+    if getattr(run, "period_start", None) and getattr(run, "period_end", None):
+        extra_meta.append(("فترة الاحتساب", f"{run.period_start:%Y-%m-%d} -> {run.period_end:%Y-%m-%d}"))
+    if getattr(run, "accrual_journal_entry_id", None) and run.accrual_journal_entry:
+        extra_meta.append(("قيد الاستحقاق", run.accrual_journal_entry.entry_number))
+
+    if opts["include_company_info"]:
+        build_erp_header(
+            story,
+            styles,
+            doc_title=doc_title,
+            doc_number=run.run_code,
+            doc_date_str=period_label,
+            extra_meta=extra_meta,
+            content_width=content_width,
+        )
+    else:
+        _build_section_title(story, styles, f"{doc_title} — {run.run_code} ({period_label})", content_width=content_width)
+
+    # Compute KPI totals strictly from the scoped entries list
+    tot_basic = Decimal("0.00")
+    tot_allow = Decimal("0.00")
+    tot_ot = Decimal("0.00")
+    tot_inc = Decimal("0.00")
+    tot_gross = Decimal("0.00")
+    tot_mob = Decimal("0.00")
+    tot_ins = Decimal("0.00")
+    tot_oth = Decimal("0.00")
+    tot_cust = Decimal("0.00")
+    tot_adv = Decimal("0.00")
+    tot_ded = Decimal("0.00")
+    tot_net = Decimal("0.00")
+    tot_paid = Decimal("0.00")
+    tot_rem = Decimal("0.00")
+
+    for e in entries_list:
+        tot_basic += e.basic_salary or Decimal("0.00")
+        tot_allow += e.allowances or Decimal("0.00")
+        tot_ot += e.overtime or Decimal("0.00")
+        tot_inc += e.incentives_bonuses or Decimal("0.00")
+        tot_gross += e.gross_earnings or Decimal("0.00")
+        tot_mob += e.mobile_deduction or Decimal("0.00")
+        tot_ins += e.insurance_deduction or Decimal("0.00")
+        tot_oth += e.other_deductions or Decimal("0.00")
+        tot_cust += e.collection_custody_deduction or Decimal("0.00")
+        tot_adv += e.advance_deduction or Decimal("0.00")
+        tot_ded += e.total_deductions or Decimal("0.00")
+        tot_net += e.net_salary or Decimal("0.00")
+        tot_paid += e.paid_amount or Decimal("0.00")
+        tot_rem += e.remaining_to_pay
+
+    kpi_strip = build_kpi_strip(
+        [
+            {"label": "إجمالي المستحقات", "value": tot_gross, "format": "money_rtl", "tone": "slate"},
+            {"label": "إجمالي الخصومات", "value": tot_ded, "format": "money_rtl", "tone": "rose"},
+            {"label": "صافي المستحق", "value": tot_net, "format": "money_rtl", "tone": "teal"},
+            {"label": "إجمالي المنصرف", "value": tot_paid, "format": "money_rtl", "tone": "emerald"},
+            {"label": "إجمالي المتبقي للصرف", "value": tot_rem, "format": "money_rtl", "tone": "amber" if tot_rem > 0 else "emerald"},
+        ],
+        content_width,
+        styles,
+        cols=5,
+    )
+    if kpi_strip is not None:
+        story.append(kpi_strip)
+        story.append(Spacer(1, 3.5 * mm))
+
+    _build_section_title(story, styles, "بيان رواتب الموظفين", content_width=content_width)
+
+    if entries_list:
+        if mode == "detailed":
+            headers = [
+                "#", "الموظف", "أساسي", "بدلات", "إضافي", "حوافز", "المستحقات",
+                "موبايل", "تأمين", "خصومات", "عهدة", "سلف", "الصافي", "المنصرف", "المتبقي",
+            ]
+            ratios = [0.025, 0.130, 0.068, 0.064, 0.056, 0.060, 0.070, 0.054, 0.056, 0.062, 0.060, 0.060, 0.081, 0.077, 0.077]
+            col_widths = [content_width * r for r in ratios]
+            rows = []
+            for idx, e in enumerate(entries_list, start=1):
+                emp_label = e.employee.full_name
+                if getattr(e.employee, "employee_code", ""):
+                    emp_label = f"{emp_label}\n({e.employee.employee_code})"
+                rows.append([
+                    str(idx),
+                    emp_label,
+                    fmt_money(e.basic_salary),
+                    fmt_money(e.allowances),
+                    fmt_money(e.overtime),
+                    fmt_money(e.incentives_bonuses),
+                    fmt_money(e.gross_earnings),
+                    fmt_money(e.mobile_deduction),
+                    fmt_money(e.insurance_deduction),
+                    fmt_money(e.other_deductions),
+                    fmt_money(e.collection_custody_deduction),
+                    fmt_money(e.advance_deduction),
+                    fmt_money(e.net_salary),
+                    fmt_money(e.paid_amount),
+                    fmt_money(e.remaining_to_pay),
+                ])
+            rows.append([
+                "",
+                "الإجمالي",
+                fmt_money(tot_basic),
+                fmt_money(tot_allow),
+                fmt_money(tot_ot),
+                fmt_money(tot_inc),
+                fmt_money(tot_gross),
+                fmt_money(tot_mob),
+                fmt_money(tot_ins),
+                fmt_money(tot_oth),
+                fmt_money(tot_cust),
+                fmt_money(tot_adv),
+                fmt_money(tot_net),
+                fmt_money(tot_paid),
+                fmt_money(tot_rem),
+            ])
+            aligns = ["C", "R"] + ["C"] * 13
+            compact_styles = dict(styles)
+            for k in ("td_r", "td_c", "td_l", "td_bold_r", "td_bold_c", "td_bold_l", "th"):
+                compact_styles[k] = ParagraphStyle(
+                    f"PayrollDet_{k}",
+                    parent=styles[k],
+                    fontSize=6.8 if k != "th" else 7.0,
+                    leading=9.2,
+                )
+            tbl = _build_styled_rtl_table(headers, rows, col_widths, compact_styles, aligns=aligns, has_summary_row=True)
+        else:
+            headers = ["#", "الموظف", "المستحقات", "الخصومات", "الصافي", "المنصرف", "المتبقي", "طريقة الصرف"]
+            ratios = [0.05, 0.24, 0.12, 0.11, 0.12, 0.12, 0.12, 0.12]
+            col_widths = [content_width * r for r in ratios]
+            rows = []
+            for idx, e in enumerate(entries_list, start=1):
+                emp_label = e.employee.full_name
+                if getattr(e.employee, "employee_code", ""):
+                    emp_label = f"{emp_label} ({e.employee.employee_code})"
+                rows.append([
+                    str(idx),
+                    emp_label,
+                    fmt_money(e.gross_earnings),
+                    fmt_money(e.total_deductions),
+                    fmt_money(e.net_salary),
+                    fmt_money(e.paid_amount),
+                    fmt_money(e.remaining_to_pay),
+                    e.get_payout_method_display(),
+                ])
+            rows.append([
+                "",
+                "الإجمالي",
+                fmt_money(tot_gross),
+                fmt_money(tot_ded),
+                fmt_money(tot_net),
+                fmt_money(tot_paid),
+                fmt_money(tot_rem),
+                "—",
+            ])
+            aligns = ["C", "R", "C", "C", "C", "C", "C", "C"]
+            tbl = _build_styled_rtl_table(headers, rows, col_widths, styles, aligns=aligns, has_summary_row=True)
+        story.append(tbl)
+        story.append(Spacer(1, 3.5 * mm))
+    else:
+        story.append(Paragraph(ar("لا توجد قسائم رواتب ضمن نطاق صلاحياتك لهذا الكشف."), styles["small_muted"]))
+        story.append(Spacer(1, 3 * mm))
+
+    if run.status == "reversed":
+        story.append(Paragraph(
+            ar("ملاحظة: هذا الكشف في حالة «معكوس» — المتبقي للصرف يساوي 0.00 ج.م تلقائياً."),
+            styles["small_muted"],
+        ))
+        story.append(Spacer(1, 2.5 * mm))
+
+    if opts["include_notes"] and (run.notes or "").strip():
+        _build_section_title(story, styles, "ملاحظات الكشف", content_width=content_width)
+        story.append(Paragraph(ar_multiline(run.notes.strip()), styles["body"]))
+        story.append(Spacer(1, 3.5 * mm))
+
+    if opts["include_signatures"]:
+        sig_col_w = content_width / 3.0
+        sig_tbl = Table(
+            [[
+                Paragraph(f"{ar('اعتماد الإدارة')}<br/><br/>........................", styles["td_c"]),
+                Paragraph(f"{ar('مراجعة الحسابات')}<br/><br/>........................", styles["td_c"]),
+                Paragraph(f"{ar('إعداد الموارد البشرية')}<br/><br/>........................", styles["td_c"]),
+            ]],
+            colWidths=[sig_col_w, sig_col_w, sig_col_w],
+        )
+        sig_tbl.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.4, SLATE_200),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, SLATE_200),
+            ("TOPPADDING", (0, 0), (-1, -1), 9),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+        ]))
+        story.append(KeepTogether([Spacer(1, 2 * mm), sig_tbl]))
+
+    doc.build(story, canvasmaker=canvasmaker)
+    pdf_bytes = buf.getvalue()
+    buf.close()
+    safe_code = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(run.run_code or run.pk))
+    return pdf_bytes, f"WEA_Payroll_{safe_code}_{mode}.pdf"
+
+
+def generate_payslip_pdf(entry, options=None, user=None):
+    """
+    Generate a branded Portrait A4 Arabic RTL PDF for an individual `PayrollEntry` payslip.
+    Uses existing persisted payroll calculations (`gross_earnings`, `total_deductions`,
+    `net_salary`, `paid_amount`, `remaining_to_pay`) without recalculating payroll rules.
+    Returns `(pdf_bytes, filename)`.
+    """
+    opts = {
+        "include_company_info": True,
+        "include_adjustments": True,
+        "include_disbursements": True,
+        "include_signatures": True,
+    }
+    if options:
+        opts.update(options)
+
+    run = entry.payroll_run
+    emp = entry.employee
+    styles = _get_styles()
+    buf = io.BytesIO()
+
+    period_label = f"{run.year}-{run.month:02d}"
+    doc, content_width, canvasmaker = create_erp_pdf_doc(
+        buf,
+        title=f"قسيمة راتب - {emp.full_name} ({period_label})",
+        orientation="portrait",
+        user=user,
+    )
+
+    story = []
+    extra_meta = [
+        ("حالة الكشف", run.get_status_display()),
+        ("طريقة الصرف", entry.get_payout_method_display()),
+    ]
+    if entry.payout_reference:
+        extra_meta.append(("حساب / مرجع الصرف", entry.payout_reference))
+
+    if opts["include_company_info"]:
+        build_erp_header(
+            story,
+            styles,
+            doc_title="قسيمة راتب شهرية",
+            doc_number=run.run_code,
+            doc_date_str=period_label,
+            extra_meta=extra_meta,
+            content_width=content_width,
+        )
+    else:
+        _build_section_title(story, styles, f"قسيمة راتب شهرية — {run.run_code} ({period_label})", content_width=content_width)
+
+    # Employee info 2-column box (RTL visual: right column is primary)
+    dept_name = emp.department.name if getattr(emp, "department_id", None) and emp.department else "—"
+    job_title = emp.job_title.title if getattr(emp, "job_title_id", None) and emp.job_title else "—"
+    branch_name = entry.branch_snapshot.name if getattr(entry, "branch_snapshot_id", None) and entry.branch_snapshot else (
+        emp.assigned_branch.name if getattr(emp, "assigned_branch_id", None) and emp.assigned_branch else "—"
+    )
+    half_w = content_width / 2.0
+    emp_info_tbl = Table(
+        [
+            [
+                rtl_kv_paragraph("القسم", dept_name, styles["body"]),
+                rtl_kv_paragraph("اسم الموظف", emp.full_name, styles["body_bold"]),
+            ],
+            [
+                rtl_kv_paragraph("المسمى الوظيفي", job_title, styles["body"]),
+                rtl_kv_paragraph("كود الموظف", emp.employee_code or str(emp.pk), styles["body"], value_is_ltr=True),
+            ],
+            [
+                rtl_kv_paragraph("فترة الراتب", period_label, styles["body"], value_is_ltr=True),
+                rtl_kv_paragraph("الفرع", branch_name, styles["body"]),
+            ],
+        ],
+        colWidths=[half_w, half_w],
+    )
+    emp_info_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), SLATE_50),
+        ("BOX", (0, 0), (-1, -1), 0.5, SLATE_200),
+        ("INNERGRID", (0, 0), (-1, -1), 0.3, SLATE_200),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+    ]))
+    story.append(emp_info_tbl)
+    story.append(Spacer(1, 3.5 * mm))
+
+    # Financial Summary KPI Strip
+    rem_val = entry.remaining_to_pay
+    kpi_strip = build_kpi_strip(
+        [
+            {"label": "صافي الراتب المستحق (O)", "value": entry.net_salary, "format": "money_rtl", "tone": "teal"},
+            {"label": "المصروف فعلياً", "value": entry.paid_amount, "format": "money_rtl", "tone": "emerald"},
+            {"label": "المتبقي للصرف", "value": rem_val, "format": "money_rtl", "tone": "amber" if rem_val > 0 else "emerald"},
+        ],
+        content_width,
+        styles,
+        cols=3,
+    )
+    if kpi_strip is not None:
+        story.append(kpi_strip)
+        story.append(Spacer(1, 3.5 * mm))
+
+    # Earnings Breakdown Table
+    _build_section_title(story, styles, "أولاً: المستحقات (D - H)", content_width=content_width)
+    allow_label = "البدلات (E)"
+    if (entry.allowance_adjustments_amount or Decimal("0.00")) > 0:
+        allow_label = (
+            f"البدلات (E) — ثابت: {fmt_money(entry.fixed_allowances_amount)} | "
+            f"إضافي معتمد: {fmt_money(entry.allowance_adjustments_amount)}"
+        )
+    inc_label = "حوافز ومكافآت (G)"
+    if (entry.rewards_amount or Decimal("0.00")) > 0 or (entry.target_incentives_amount or Decimal("0.00")) > 0:
+        inc_label = (
+            f"حوافز ومكافآت (G) — مكافآت: {fmt_money(entry.rewards_amount)} | "
+            f"حوافز أهداف: {fmt_money(entry.target_incentives_amount)}"
+        )
+    earnings_rows = [
+        ["الراتب الأساسي (D)", f"{fmt_money(entry.basic_salary)} ج.م"],
+        [allow_label, f"{fmt_money(entry.allowances)} ج.م"],
+        ["إضافي / ساعات عمل (F)", f"{fmt_money(entry.overtime)} ج.م"],
+        [inc_label, f"{fmt_money(entry.incentives_bonuses)} ج.م"],
+        ["إجمالي المستحقات (H)", f"{fmt_money(entry.gross_earnings)} ج.م"],
+    ]
+    story.append(_build_styled_rtl_table(
+        ["البند", "القيمة"],
+        earnings_rows,
+        [content_width * 0.72, content_width * 0.28],
+        styles,
+        aligns=["R", "C"],
+        has_summary_row=True,
+    ))
+    story.append(Spacer(1, 3.5 * mm))
+
+    # Deductions Breakdown Table
+    _build_section_title(story, styles, "ثانياً: الاستقطاعات والخصومات (I - N)", content_width=content_width)
+    other_ded_label = "خصومات وجزاءات / غياب (K)"
+    if (entry.penalties_amount or Decimal("0.00")) > 0 or (entry.absence_unpaid_deduction_amount or Decimal("0.00")) > 0:
+        other_ded_label = (
+            f"خصومات وجزاءات (K) — جزاءات: {fmt_money(entry.penalties_amount)} | "
+            f"غياب: {fmt_money(entry.absence_unpaid_deduction_amount)}"
+        )
+    deductions_rows = [
+        ["خصم خط الموبايل (I)", f"{fmt_money(entry.mobile_deduction)} ج.م"],
+        ["التأمين الطبي / الاجتماعي (J)", f"{fmt_money(entry.insurance_deduction)} ج.م"],
+        [other_ded_label, f"{fmt_money(entry.other_deductions)} ج.م"],
+        ["مقاصة عهدة تحصيلات (L)", f"{fmt_money(entry.collection_custody_deduction)} ج.م"],
+        ["أقساط السلف المستحقة (M)", f"{fmt_money(entry.advance_deduction)} ج.م"],
+        ["إجمالي الخصومات (N)", f"{fmt_money(entry.total_deductions)} ج.م"],
+    ]
+    story.append(_build_styled_rtl_table(
+        ["البند", "القيمة"],
+        deductions_rows,
+        [content_width * 0.72, content_width * 0.28],
+        styles,
+        aligns=["R", "C"],
+        has_summary_row=True,
+    ))
+    story.append(Spacer(1, 3.5 * mm))
+
+    # Approved Adjustments Table (if any)
+    if opts["include_adjustments"]:
+        adjs = list(entry.adjustments.exclude(status__in=("rejected", "cancelled")).order_by("effective_date", "id"))
+        if adjs:
+            _build_section_title(story, styles, "تفاصيل البدلات والمكافآت والجزاءات المدرجة", content_width=content_width)
+            type_labels = {"reward": "مكافأة", "allowance": "بدل", "penalty": "جزاء / خصم"}
+            adj_rows = [
+                [
+                    adj.adjustment_number or str(adj.pk),
+                    adj.effective_date.strftime("%Y-%m-%d") if adj.effective_date else "—",
+                    type_labels.get(adj.adjustment_type, adj.adjustment_type),
+                    f"{'+' if adj.is_positive else '-'}{fmt_money(adj.amount)} ج.م",
+                    adj.reason or "—",
+                ]
+                for adj in adjs
+            ]
+            story.append(_build_styled_rtl_table(
+                ["الرقم", "التاريخ", "التصنيف", "المبلغ", "السبب"],
+                adj_rows,
+                [content_width * 0.16, content_width * 0.15, content_width * 0.14, content_width * 0.17, content_width * 0.38],
+                styles,
+                aligns=["C", "C", "C", "C", "R"],
+            ))
+            story.append(Spacer(1, 3.5 * mm))
+
+    # Active Disbursements History (if any)
+    if opts["include_disbursements"]:
+        disbs = list(entry.disbursements.select_related("vault").order_by("payment_date", "id"))
+        if disbs:
+            _build_section_title(story, styles, "سجل سندات صرف الراتب", content_width=content_width)
+            disb_rows = [
+                [
+                    d.payment_date.strftime("%Y-%m-%d") if d.payment_date else "—",
+                    d.vault.name if d.vault_id and d.vault else "—",
+                    d.get_payment_method_display(),
+                    d.reference_number or "—",
+                    f"{fmt_money(d.amount)} ج.م",
+                    "معكوس" if d.is_reversed else "مصروف",
+                ]
+                for d in disbs
+            ]
+            story.append(_build_styled_rtl_table(
+                ["التاريخ", "الخزنة / البنك", "طريقة الصرف", "المرجع", "المبلغ", "الحالة"],
+                disb_rows,
+                [content_width * 0.15, content_width * 0.24, content_width * 0.15, content_width * 0.16, content_width * 0.18, content_width * 0.12],
+                styles,
+                aligns=["C", "R", "C", "C", "C", "C"],
+            ))
+            story.append(Spacer(1, 3.5 * mm))
+
+    if (entry.notes or "").strip():
+        notes_block = []
+        _build_section_title(notes_block, styles, "ملاحظات", content_width=content_width)
+        notes_block.append(Paragraph(ar_multiline(entry.notes.strip()), styles["body"]))
+        notes_block.append(Spacer(1, 3.5 * mm))
+        story.append(KeepTogether(notes_block))
+
+    if opts["include_signatures"]:
+        sig_col_w = content_width / 2.0
+        sig_tbl = Table(
+            [[
+                Paragraph(f"{ar('اعتماد الموارد البشرية')}<br/><br/>........................", styles["td_c"]),
+                Paragraph(f"{ar('توقيع الموظف بالاستلام')}<br/><br/>........................", styles["td_c"]),
+            ]],
+            colWidths=[sig_col_w, sig_col_w],
+        )
+        sig_tbl.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.4, SLATE_200),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, SLATE_200),
+            ("TOPPADDING", (0, 0), (-1, -1), 10),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+        ]))
+        story.append(KeepTogether([Spacer(1, 2 * mm), sig_tbl]))
+
+    doc.build(story, canvasmaker=canvasmaker)
+    pdf_bytes = buf.getvalue()
+    buf.close()
+    safe_code = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(run.run_code or run.pk))
+    safe_emp = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(emp.employee_code or entry.pk))
+    return pdf_bytes, f"WEA_Payslip_{safe_code}_{safe_emp}.pdf"
+
+
+def generate_agreement_pdf(agreement, options=None, user=None):
+    """
+    Generate a branded Portrait A4 Arabic RTL PDF for an `activities.Agreement`.
+    Reuses `master_data.pdf_core` primitives, respects configurable `AgreementFieldSetting`
+    labels (showing any disabled field if it still holds historical data), enforces
+    Decision Q6 co-client privacy via `AgreementService.build_privacy_safe_contacts()`,
+    and renders long multiline Arabic `description` (`المدة والتفاصيل`) as split-safe
+    `Paragraph` flowables so multi-page contracts break cleanly across pages.
+    Returns `(pdf_bytes, filename)`.
+    """
+    from activities.services import AgreementService
+    from master_data.services import SettingsService
+    from master_data.pdf_core import resolve_footer_user
+
+    opts = {
+        "include_company_info": True,
+        "include_signatures": True,
+    }
+    if options:
+        opts.update(options)
+
+    field_cfg = SettingsService.get_agreement_field_config_map()
+
+    def _lbl(key, fallback):
+        fs = field_cfg.get(key)
+        return fs.label_ar if fs and fs.label_ar else fallback
+
+    def _enabled(key, default=True):
+        fs = field_cfg.get(key)
+        return bool(fs.is_enabled) if fs is not None else default
+
+    styles = _get_styles()
+    buf = io.BytesIO()
+    serial_str = f"#{agreement.serial_num}"
+    date_str = agreement.date.strftime("%Y-%m-%d") if agreement.date else "—"
+
+    doc, content_width, canvasmaker = create_erp_pdf_doc(
+        buf,
+        title=f"اتفاقية تجارية {serial_str}",
+        orientation="portrait",
+        user=user,
+    )
+
+    story = []
+    extra_meta = [
+        ("الحالة", agreement.status_display_ar),
+        (_lbl("type", "نوع الاتفاقية"), agreement.type.name if agreement.type_id and agreement.type else "—"),
+    ]
+    pos_label = agreement.position_display_label
+    if pos_label or _enabled("position", True):
+        extra_meta.append((_lbl("position", "موقف الاتفاقية"), pos_label or "—"))
+
+    if opts["include_company_info"]:
+        build_erp_header(
+            story,
+            styles,
+            doc_title="اتفاقية تجارية",
+            doc_number=serial_str,
+            doc_date_str=date_str,
+            extra_meta=extra_meta,
+            content_width=content_width,
+        )
+    else:
+        _build_section_title(story, styles, f"اتفاقية تجارية {serial_str} — {date_str}", content_width=content_width)
+
+    # Resolve clients & products early for concise single-line KPI metrics
+    contact_rows = AgreementService.build_privacy_safe_contacts(agreement, user)
+    product_items_list = list(agreement.product_items.select_related("product").order_by("order", "id"))
+
+    # Key KPI Strip (concise single-line values so Arabic never wraps inside KPI tiles)
+    kpi_items = [
+        {"label": "رقم الاتفاقية", "value": serial_str, "format": "text", "tone": "slate"},
+        {"label": "العملاء / الأصناف", "value": f"{len(contact_rows)} / {len(product_items_list)}", "format": "text", "tone": "indigo"},
+    ]
+    if pos_label or _enabled("position", True):
+        kpi_items.append({"label": _lbl("position", "موقف الاتفاقية"), "value": pos_label or "—", "format": "text", "tone": "teal"})
+    if _enabled("amount", True) or (agreement.amount and agreement.amount > 0):
+        kpi_items.append({"label": _lbl("amount", "المبلغ"), "value": agreement.amount or Decimal("0.00"), "format": "money_rtl", "tone": "emerald"})
+
+    kpi_strip = build_kpi_strip(kpi_items, content_width, styles, cols=len(kpi_items))
+    if kpi_strip is not None:
+        story.append(kpi_strip)
+        story.append(Spacer(1, 3.5 * mm))
+
+    # Agreement Identification & Tracking Summary Box
+    half_w = content_width / 2.0
+    creator_name = resolve_footer_user(agreement.created_by) if agreement.created_by_id else "النظام"
+    approver_name = resolve_footer_user(agreement.approved_by) if agreement.approved_by_id else "—"
+    approved_str = agreement.approved_at.strftime("%Y-%m-%d %H:%M") if agreement.approved_at else "—"
+    meta_tbl = Table(
+        [
+            [
+                rtl_kv_paragraph("المنشئ", creator_name, styles["body"]),
+                rtl_kv_paragraph(_lbl("title", "العنوان"), agreement.title, styles["body_bold"]),
+            ],
+            [
+                rtl_kv_paragraph("تاريخ الاعتماد", approved_str, styles["body"], value_is_ltr=True),
+                rtl_kv_paragraph("المعتمد بواسطة", approver_name, styles["body"]),
+            ],
+        ],
+        colWidths=[half_w, half_w],
+    )
+    meta_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), SLATE_50),
+        ("BOX", (0, 0), (-1, -1), 0.5, SLATE_200),
+        ("INNERGRID", (0, 0), (-1, -1), 0.3, SLATE_200),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+    ]))
+    story.append(meta_tbl)
+    story.append(Spacer(1, 4 * mm))
+
+    # Section 1: Related Clients (with Decision Q6 privacy safeguard for out-of-scope co-clients)
+    if contact_rows or _enabled("related_contacts", True):
+        _build_section_title(
+            story, styles,
+            f"{_lbl('related_contacts', 'العملاء المرتبطون')} ({len(contact_rows)})",
+            content_width=content_width,
+        )
+        if contact_rows:
+            c_headers = ["#", "اسم العميل", "الكود", "التصنيف", "المنطقة / البريك", "الهاتف"]
+            c_widths = [
+                content_width * 0.06,
+                content_width * 0.28,
+                content_width * 0.13,
+                content_width * 0.16,
+                content_width * 0.21,
+                content_width * 0.16,
+            ]
+            c_data = [
+                [
+                    str(idx),
+                    row["name"],
+                    row["code"],
+                    row["account_type"] or "—",
+                    row["area_brick"] or "—",
+                    row["mobile"] or "—",
+                ]
+                for idx, row in enumerate(contact_rows, start=1)
+            ]
+            story.append(_build_styled_rtl_table(
+                c_headers, c_data, c_widths, styles,
+                aligns=["C", "R", "C", "C", "R", "C"],
+            ))
+        else:
+            story.append(Paragraph(ar("لا يوجد عملاء مرتبطون بهذه الاتفاقية."), styles["small_muted"]))
+        story.append(Spacer(1, 4 * mm))
+
+    # Section 2: Products & Individual Quantities (using historical snapshots)
+    product_items = product_items_list
+    if product_items or _enabled("products", True):
+        _build_section_title(
+            story, styles,
+            f"{_lbl('products', 'المنتجات والكميات')} ({len(product_items)})",
+            content_width=content_width,
+        )
+        if product_items:
+            p_headers = ["#", "كود المنتج (SKU)", "اسم المنتج", "الوحدة", "الكمية"]
+            p_widths = [
+                content_width * 0.07,
+                content_width * 0.20,
+                content_width * 0.43,
+                content_width * 0.15,
+                content_width * 0.15,
+            ]
+            total_qty = Decimal("0.00")
+            p_data = []
+            for idx, it in enumerate(product_items, start=1):
+                q = it.quantity or Decimal("0.00")
+                total_qty += q
+                p_data.append([
+                    str(idx),
+                    it.display_product_sku or "—",
+                    it.display_product_name,
+                    it.display_product_unit or "—",
+                    fmt_qty(q),
+                ])
+            p_data.append([
+                "",
+                "",
+                f"الإجمالي ({len(product_items)} صنف)",
+                "—",
+                fmt_qty(total_qty),
+            ])
+            story.append(_build_styled_rtl_table(
+                p_headers, p_data, p_widths, styles,
+                aligns=["C", "C", "R", "C", "C"],
+                has_summary_row=True,
+            ))
+        else:
+            story.append(Paragraph(ar("لا توجد منتجات مسجلة ضمن هذه الاتفاقية."), styles["small_muted"]))
+        story.append(Spacer(1, 4 * mm))
+
+    # Section 3: Duration & Details (Agreement.description) — split-safe multi-paragraph flowables
+    desc_text = (agreement.description or "").strip()
+    if desc_text or _enabled("description", True):
+        _build_section_title(
+            story, styles,
+            _lbl("description", "المدة والتفاصيل"),
+            content_width=content_width,
+        )
+        if desc_text:
+            for block in desc_text.splitlines():
+                line_clean = block.strip()
+                if not line_clean:
+                    story.append(Spacer(1, 2 * mm))
+                else:
+                    story.append(Paragraph(ar_multiline(line_clean), styles["body"]))
+                    story.append(Spacer(1, 1.2 * mm))
+        else:
+            story.append(Paragraph(ar("لا توجد تفاصيل إضافية مسجلة."), styles["small_muted"]))
+        story.append(Spacer(1, 4 * mm))
+
+    if (agreement.approval_notes or "").strip():
+        _build_section_title(story, styles, "ملاحظات الاعتماد / الإدارة", content_width=content_width)
+        story.append(Paragraph(ar_multiline(agreement.approval_notes.strip()), styles["body"]))
+        story.append(Spacer(1, 3.5 * mm))
+
+    # Optional Signatures Block (never orphaned across page breaks)
+    if opts["include_signatures"]:
+        sig_col_w = content_width / 3.0
+        sig_tbl = Table(
+            [[
+                Paragraph(f"{ar('الطرف الثاني (العميل)')}<br/><br/>........................", styles["td_c"]),
+                Paragraph(f"{ar('المسؤول الميداني')}<br/><br/>........................", styles["td_c"]),
+                Paragraph(f"{ar('الطرف الأول (الشركة)')}<br/><br/>........................", styles["td_c"]),
+            ]],
+            colWidths=[sig_col_w, sig_col_w, sig_col_w],
+        )
+        sig_tbl.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.4, SLATE_200),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, SLATE_200),
+            ("TOPPADDING", (0, 0), (-1, -1), 10),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+        ]))
+        story.append(KeepTogether([Spacer(1, 3 * mm), sig_tbl]))
+
+    doc.build(story, canvasmaker=canvasmaker)
+    pdf_bytes = buf.getvalue()
+    buf.close()
+    return pdf_bytes, f"WEA_Agreement_{agreement.serial_num}.pdf"
+
+
 

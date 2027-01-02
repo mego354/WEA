@@ -2,7 +2,8 @@ from django.contrib import admin
 from django.utils.html import format_html
 from django.utils import timezone
 from .models import (
-    AgreementType, Agreement, VisitTemplate,
+    AgreementType, AgreementPositionOption, AgreementFieldSetting, Agreement,
+    AgreementProductItem, VisitTemplate,
     VisitTemplateQuestion, PlannedVisitDay, PlannedVisitItem,
     VisitPlan, VisitPlanEditRequest, Visit, VisitSampleItem, VisitExpense,
     ApprovalAuditLog, AgendaTodo
@@ -31,13 +32,77 @@ class AgreementTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     is_active_badge.short_description = "الحالة"
 
 
+@admin.register(AgreementPositionOption)
+class AgreementPositionOptionAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('name', 'code', 'order', 'agreements_count', 'is_active_badge', 'updated_at')
+    list_filter = ('is_active',)
+    search_fields = ('name', 'code')
+    ordering = ('order', 'id')
+
+    def agreements_count(self, obj):
+        return obj.agreements.count()
+    agreements_count.short_description = "عدد الاتفاقيات"
+
+    def is_active_badge(self, obj):
+        if obj.is_active:
+            return format_html('<span style="color:#059669; font-weight:bold;">● نشط</span>')
+        return format_html('<span style="color:#dc2626; font-weight:bold;">○ معطل</span>')
+    is_active_badge.short_description = "الحالة"
+
+
+@admin.register(AgreementFieldSetting)
+class AgreementFieldSettingAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('field_key', 'label_ar', 'is_enabled', 'is_required', 'is_core', 'order', 'updated_at')
+    list_filter = ('is_enabled', 'is_required', 'is_core')
+    search_fields = ('field_key', 'label_ar')
+    ordering = ('order', 'id')
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj:
+            return ('field_key', 'is_core', 'updated_by', 'updated_at')
+        return ('updated_by', 'updated_at')
+
+
+class AgreementProductItemInline(admin.TabularInline):
+    model = AgreementProductItem
+    extra = 0
+    fields = ('order', 'product', 'quantity', 'product_name_snapshot', 'product_sku_snapshot', 'product_unit_snapshot')
+    readonly_fields = ('product_name_snapshot', 'product_sku_snapshot', 'product_unit_snapshot')
+    ordering = ('order', 'id')
+
+
 @admin.register(Agreement)
 class AgreementAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('serial_num', 'title', 'type', 'customer', 'amount_display', 'status_badge', 'date', 'created_by')
-    list_filter = ('status', 'type', 'date')
-    search_fields = ('title', 'serial_num', 'customer__name', 'customer__code')
+    list_display = (
+        'serial_num', 'title', 'type', 'position', 'clients_summary',
+        'products_count', 'amount_display', 'status_badge', 'date', 'created_by',
+    )
+    list_filter = ('status', 'type', 'position', 'date')
+    search_fields = (
+        'title', 'serial_num', 'customer__name', 'customer__code',
+        'related_contacts__name', 'related_contacts__code', 'description',
+    )
     date_hierarchy = 'date'
-    actions = ['mark_as_approved', 'mark_as_done']
+    filter_horizontal = ('related_contacts',)
+    inlines = [AgreementProductItemInline]
+    readonly_fields = ('position_label_snapshot', 'created_at', 'updated_at')
+    actions = ['mark_as_done', 'mark_as_new']
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('type', 'position', 'customer', 'created_by').prefetch_related('related_contacts', 'product_items')
+
+    def clients_summary(self, obj):
+        contacts = obj.all_contacts
+        if not contacts:
+            return '—'
+        if len(contacts) == 1:
+            return contacts[0].name
+        return f"{contacts[0].name} (+{len(contacts) - 1})"
+    clients_summary.short_description = "العملاء"
+
+    def products_count(self, obj):
+        return obj.product_items.count()
+    products_count.short_description = "المنتجات"
 
     def amount_display(self, obj):
         return f"{obj.amount:,.2f} ج.م"
@@ -45,10 +110,10 @@ class AgreementAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
     def status_badge(self, obj):
         colors = {
-            'new': ('#b45309', '#fef3c7', 'بانتظار الاعتماد'),
-            'approved': ('#059669', '#d1fae5', 'معتمد'),
-            'disapproved': ('#dc2626', '#fee2e2', 'مرفوض'),
-            'done': ('#475569', '#f1f5f9', 'منجز'),
+            'new': ('#b45309', '#fef3c7', 'جديدة'),
+            'approved': ('#059669', '#d1fae5', 'منجزة'),
+            'disapproved': ('#b45309', '#fef3c7', 'جديدة'),
+            'done': ('#059669', '#d1fae5', 'منجزة'),
         }
         text_color, bg_color, label = colors.get(obj.status, ('#475569', '#f1f5f9', obj.status))
         return format_html(
@@ -57,15 +122,70 @@ class AgreementAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
         )
     status_badge.short_description = "الحالة"
 
-    def mark_as_approved(self, request, queryset):
-        updated = queryset.update(status='approved')
-        self.message_user(request, f"تم اعتماد {updated} اتفاقية بنجاح.")
-    mark_as_approved.short_description = "اعتماد الاتفاقيات المحددة"
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        obj = form.instance
+        rel = list(obj.related_contacts.all())
+        if rel and (not obj.customer_id or all(c.pk != obj.customer_id for c in rel)):
+            obj.customer = rel[0]
+            obj.save(update_fields=['customer'])
+        elif not rel and obj.customer_id:
+            obj.related_contacts.add(obj.customer_id)
 
     def mark_as_done(self, request, queryset):
-        updated = queryset.update(status='done')
+        from accounts.services import AuditLogService
+        now = timezone.now()
+        updated = 0
+        for ag in queryset:
+            prev = ag.status
+            if prev == 'done':
+                continue
+            ag.status = 'done'
+            ag.approved_by = request.user
+            ag.approved_at = now
+            ag.updated_by = request.user
+            ag.save(update_fields=['status', 'approved_by', 'approved_at', 'updated_by', 'updated_at'])
+            AuditLogService.log(
+                action_type='AGREEMENT_APPROVED',
+                module='activities',
+                actor=request.user,
+                record_id=ag.pk,
+                record_name=f"اتفاقية #{ag.serial_num}",
+                previous_values={'status': prev},
+                new_values={'status': 'done'},
+                description=f"إنجاز الاتفاقية #{ag.serial_num} عبر لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
         self.message_user(request, f"تم إنجاز {updated} اتفاقية بنجاح.")
     mark_as_done.short_description = "إنجاز الاتفاقيات المحددة"
+
+    def mark_as_new(self, request, queryset):
+        from accounts.services import AuditLogService
+        updated = 0
+        for ag in queryset:
+            prev = ag.status
+            if prev == 'new':
+                continue
+            ag.status = 'new'
+            ag.approved_by = None
+            ag.approved_at = None
+            ag.updated_by = request.user
+            ag.save(update_fields=['status', 'approved_by', 'approved_at', 'updated_by', 'updated_at'])
+            AuditLogService.log(
+                action_type='AGREEMENT_STATUS_CHANGED',
+                module='activities',
+                actor=request.user,
+                record_id=ag.pk,
+                record_name=f"اتفاقية #{ag.serial_num}",
+                previous_values={'status': prev},
+                new_values={'status': 'new'},
+                description=f"إعادة فتح الاتفاقية #{ag.serial_num} عبر لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم إعادة فتح {updated} اتفاقية بنجاح.")
+    mark_as_new.short_description = "إعادة فتح الاتفاقيات المحددة (جديدة)"
 
 
 class VisitTemplateQuestionInline(admin.TabularInline):

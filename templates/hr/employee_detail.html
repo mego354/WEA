@@ -726,6 +726,7 @@
               <td class="p-2.5 whitespace-nowrap">
                 <div class="flex items-center gap-1.5">
                   <a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="text-brand-600 font-bold hover:underline">عرض</a>
+                  <a href="{% url 'hr_payroll_entry_payslip_pdf' pe.id %}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-teal-700 text-[10px] font-bold" title="قسيمة PDF">PDF</a>
                   {% if pe.can_pay_row %}
                   <button type="button" onclick="openEmpPayrollPayModal({{ pe.id }}, '{{ pe.payroll_run.run_code|escapejs }}', '{{ pe.remaining_to_pay|unlocalize }}', '{{ pe.payout_method|escapejs }}')" class="px-2 py-0.5 rounded bg-brand-600 hover:bg-brand-700 text-white text-[10px] font-bold">صرف</button>
                   {% endif %}
@@ -747,6 +748,7 @@
               {% if pe.can_pay_row %}
               <button type="button" onclick="openEmpPayrollPayModal({{ pe.id }}, '{{ pe.payroll_run.run_code|escapejs }}', '{{ pe.remaining_to_pay|unlocalize }}', '{{ pe.payout_method|escapejs }}')" class="px-2.5 py-1 rounded-lg bg-brand-600 text-white font-bold text-[11px]">صرف</button>
               {% endif %}
+              <a href="{% url 'hr_payroll_entry_payslip_pdf' pe.id %}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-lg bg-teal-50 text-teal-700 font-bold text-[11px]">PDF</a>
               <a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 font-bold text-[11px]">القسيمة</a>
             </div>
           </div>

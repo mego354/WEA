@@ -704,6 +704,76 @@ class SettingsService:
             )
         ]
 
+    @classmethod
+    def get_agreement_position_options(
+        cls,
+        active_only: bool = True,
+        force_refresh: bool = False,
+        request=None,
+    ):
+        """Return ordered list of `activities.AgreementPositionOption` objects (request-cached)."""
+        from activities.models import AgreementPositionOption
+        cache_key = 'agreement_positions_active' if active_only else 'agreement_positions_all'
+        cache = cls._get_cache(request=request)
+        if cache is not None and not force_refresh and cache_key in cache:
+            return cache[cache_key]
+        qs = AgreementPositionOption.objects.all().order_by('order', 'id')
+        if active_only:
+            qs = qs.filter(is_active=True)
+        items = list(qs)
+        if cache is not None:
+            cache[cache_key] = items
+        return items
+
+    @classmethod
+    def get_agreement_field_settings(
+        cls,
+        force_refresh: bool = False,
+        request=None,
+    ):
+        """
+        Return ordered list of `activities.AgreementFieldSetting` rows (request-cached).
+        Auto-seeds missing canonical field definitions safely if a fresh DB has not seeded them yet.
+        """
+        from activities.models import AgreementFieldSetting
+        cache_key = 'agreement_field_settings'
+        cache = cls._get_cache(request=request)
+        if cache is not None and not force_refresh and cache_key in cache:
+            return cache[cache_key]
+        existing = {obj.field_key: obj for obj in AgreementFieldSetting.objects.all().order_by('order', 'id')}
+        created_any = False
+        for fkey, label_ar, help_text, is_enabled, is_required, is_core, order in AgreementFieldSetting.DEFAULT_DEFINITIONS:
+            if fkey not in existing:
+                obj, _ = AgreementFieldSetting.objects.get_or_create(
+                    field_key=fkey,
+                    defaults={
+                        'label_ar': label_ar,
+                        'help_text': help_text,
+                        'is_enabled': is_enabled,
+                        'is_required': is_required,
+                        'is_core': is_core,
+                        'order': order,
+                    },
+                )
+                existing[fkey] = obj
+                created_any = True
+        items = sorted(existing.values(), key=lambda x: (x.order, x.id or 0))
+        if cache is not None and not created_any:
+            cache[cache_key] = items
+        elif cache is not None:
+            cache[cache_key] = items
+        return items
+
+    @classmethod
+    def get_agreement_field_config_map(
+        cls,
+        force_refresh: bool = False,
+        request=None,
+    ):
+        """Return dict keyed by `field_key` -> `AgreementFieldSetting` (request-cached)."""
+        items = cls.get_agreement_field_settings(force_refresh=force_refresh, request=request)
+        return {item.field_key: item for item in items}
+
 
 def _on_settings_model_changed(sender, **kwargs):
     SettingsService.clear_cache()
@@ -715,16 +785,26 @@ def _on_settings_model_changed(sender, **kwargs):
             pass
 
 
-for _model_cls in (
-    CompanyProfile,
-    LocationSettings,
-    SalesSettings,
-    PurchaseSettings,
-    UserSettings,
-    AccountTypeReportGroup,
-    ContactSpecialty,
-    ContactAccountType,
-):
-    post_save.connect(_on_settings_model_changed, sender=_model_cls)
-    post_delete.connect(_on_settings_model_changed, sender=_model_cls)
+def _connect_settings_invalidation():
+    models_to_watch = [
+        CompanyProfile,
+        LocationSettings,
+        SalesSettings,
+        PurchaseSettings,
+        UserSettings,
+        AccountTypeReportGroup,
+        ContactSpecialty,
+        ContactAccountType,
+    ]
+    try:
+        from activities.models import AgreementType, AgreementPositionOption, AgreementFieldSetting
+        models_to_watch.extend([AgreementType, AgreementPositionOption, AgreementFieldSetting])
+    except Exception:
+        pass
+    for _model_cls in models_to_watch:
+        post_save.connect(_on_settings_model_changed, sender=_model_cls)
+        post_delete.connect(_on_settings_model_changed, sender=_model_cls)
+
+
+_connect_settings_invalidation()
 

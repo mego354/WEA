@@ -85,14 +85,25 @@ class ActivitiesModuleTestCase(TestCase):
         )
 
     def test_agreement_crud_and_status_transitions(self):
-        # 1. Create Agreement
-        response = self.client.post(reverse('agreements_list'), {
-            'create_agreement': '1',
-            'customer': self.contact.id,
+        from activities.models import AgreementPositionOption
+        from catalog.models import Product, ProductCategory
+
+        pos = AgreementPositionOption.objects.filter(is_active=True).first()
+        cat, _ = ProductCategory.objects.get_or_create(name='أصناف اتفاقيات اختبار')
+        prod, _ = Product.objects.get_or_create(
+            sku_code='AG-CRUD-SKU-1',
+            defaults={'name': 'صنف اتفاقية اختبار', 'category': cat, 'retail_price': Decimal('50.00'), 'is_active': True},
+        )
+        # 1. Create Agreement (via canonical full-page agreement_create form)
+        response = self.client.post(reverse('agreement_create'), {
+            'related_contacts': [self.contact.id],
             'title': 'اتفاقية رعاية عيادة',
             'type': self.ag_type.id,
+            'position': pos.id,
             'amount': '3500.00',
             'date': timezone.now().date().strftime('%Y-%m-%d'),
+            'product_id[]': [prod.id],
+            'product_qty[]': ['10'],
             'description': 'دعم وتوفير مستلزمات'
         })
         self.assertEqual(response.status_code, 302)
@@ -4725,15 +4736,20 @@ class ComprehensiveUserWorkflowsTestCase(TestCase):
         self.assertEqual(po_mgr.status, 'settled')
 
         # C. Agreements
+        from activities.models import AgreementPositionOption
+        pos = AgreementPositionOption.objects.filter(is_active=True).first()
         # 1. Rep creates agreement -> status='new' (awaiting approval)
         self.client.logout()
         self.client.login(username='rep_cairo', password='Password123!')
         res_ag_rep = self.client.post(reverse('agreement_create'), {
-            'customer': self.customer_cairo.id,
+            'related_contacts': [self.customer_cairo.id],
             'title': 'اتفاقية توريد صيدلية الشفاء',
             'type': self.agreement_type.id,
+            'position': pos.id,
             'amount': '15000.00',
             'date': timezone.now().strftime('%Y-%m-%d'),
+            'product_id[]': [self.product.id],
+            'product_qty[]': ['5'],
             'description': 'شروط التوريد'
         })
         self.assertEqual(res_ag_rep.status_code, 302)
@@ -4745,11 +4761,14 @@ class ComprehensiveUserWorkflowsTestCase(TestCase):
         self.client.logout()
         self.client.login(username='mgr_cairo', password='Password123!')
         res_ag_mgr = self.client.post(reverse('agreement_create'), {
-            'customer': self.customer_cairo.id,
+            'related_contacts': [self.customer_cairo.id],
             'title': 'اتفاقية توريد معتمدة من الإدارة',
             'type': self.agreement_type.id,
+            'position': pos.id,
             'amount': '50000.00',
             'date': timezone.now().strftime('%Y-%m-%d'),
+            'product_id[]': [self.product.id],
+            'product_qty[]': ['10'],
             'description': 'معتمدة مباشرة'
         })
         self.assertEqual(res_ag_mgr.status_code, 302)

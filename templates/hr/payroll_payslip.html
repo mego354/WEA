@@ -9,8 +9,15 @@
       <p class="text-xs text-slate-500">{{ entry.employee.employee_code }} — {{ entry.employee.full_name }} ({{ entry.employee.job_title.title|default:'-' }})</p>
     </div>
     <div class="erp-hero-actions">
-      <button type="button" onclick="window.print()" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">طباعة القسيمة</button>
-      <a href="{% url 'hr_payroll_detail' run.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">عودة للكشف</a>
+      <a href="{% url 'hr_payroll_entry_payslip_pdf' entry.pk %}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold shadow-xs min-h-[40px]">
+        <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+        <span>معاينة / طباعة PDF</span>
+      </a>
+      <a href="{% url 'hr_payroll_entry_payslip_pdf' entry.pk %}?download=1" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold min-h-[40px]">
+        <span class="material-symbols-outlined text-base">download</span>
+        <span>تحميل PDF</span>
+      </a>
+      <a href="{% url 'hr_payroll_detail' run.pk %}" class="inline-flex items-center px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold min-h-[40px]">عودة للكشف</a>
     </div>
   </div>
 

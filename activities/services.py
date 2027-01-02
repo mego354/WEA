@@ -3,6 +3,7 @@ import uuid
 import math
 from decimal import Decimal
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from PIL import Image
@@ -2271,14 +2272,21 @@ def update_visit_questionnaire_answers(visit, user, post_data, request=None):
 def _agreement_snapshot(agreement):
     if not agreement:
         return {}
+    contacts = agreement.all_contacts
+    items = list(agreement.product_items.select_related('product').order_by('order', 'id')) if agreement.pk else []
     return {
         'title': agreement.title,
         'customer_id': agreement.customer_id,
-        'customer_name': agreement.customer.name if agreement.customer else '',
+        'customer_name': agreement.customer.name if agreement.customer_id and agreement.customer else '',
+        'related_contact_ids': [c.pk for c in contacts],
+        'related_contacts_display': '، '.join(c.name for c in contacts),
         'type_id': agreement.type_id,
-        'type_name': agreement.type.name if agreement.type else '',
+        'type_name': agreement.type.name if agreement.type_id and agreement.type else '',
+        'position_id': agreement.position_id,
+        'position_name': agreement.position_display_label,
         'amount': str(agreement.amount),
         'date': agreement.date.strftime('%Y-%m-%d') if agreement.date else '',
+        'products_display': '، '.join(f"{it.display_product_name} × {int(it.quantity)}" for it in items),
         'description': agreement.description or '',
         'status': agreement.status,
     }
@@ -2287,21 +2295,26 @@ def _agreement_snapshot(agreement):
 def _diff_agreement_fields(before_snap, after_snap):
     labels = {
         'title': 'العنوان',
-        'customer_name': 'العميل',
-        'type_name': 'النوع',
+        'related_contacts_display': 'العملاء المرتبطون',
+        'type_name': 'نوع الاتفاقية',
+        'position_name': 'موقف الاتفاقية',
         'amount': 'المبلغ',
         'date': 'التاريخ',
-        'description': 'الوصف والشروط',
+        'products_display': 'المنتجات والكميات',
+        'description': 'المدة والتفاصيل',
         'status': 'الحالة',
     }
     status_map = {
-        'new': 'بانتظار الاعتماد',
-        'approved': 'معتمد',
-        'disapproved': 'مرفوض',
-        'done': 'منجز',
+        'new': 'جديدة',
+        'approved': 'منجزة',
+        'disapproved': 'جديدة',
+        'done': 'منجزة',
     }
     changes = []
-    for k in ('title', 'customer_name', 'type_name', 'amount', 'date', 'description', 'status'):
+    for k in (
+        'title', 'related_contacts_display', 'type_name', 'position_name',
+        'amount', 'date', 'products_display', 'description', 'status',
+    ):
         old_val = before_snap.get(k)
         new_val = after_snap.get(k)
         if old_val != new_val:
@@ -2313,6 +2326,405 @@ def _diff_agreement_fields(before_snap, after_snap):
                 'new': new_str,
             })
     return changes
+
+
+class AgreementService:
+    """
+    Centralized transactional service for Agreement creation, editing, multi-client
+    synchronization, multi-product/quantity validation, configurable field enforcement,
+    and privacy-aware contact projection.
+    """
+
+    @staticmethod
+    def get_eligible_contacts_qs(user):
+        """Canonical scoped Contact queryset shared by AgreementForm, AgreementService, and search API."""
+        from accounts.permissions import get_visit_eligible_contacts_queryset
+        from contacts.models import Contact
+        base_qs = Contact.objects.filter(is_customer=True).exclude(status='inactive')
+        return get_visit_eligible_contacts_queryset(base_qs, user)
+
+    @staticmethod
+    def build_privacy_safe_contacts(agreement, viewer):
+        """
+        Return ordered list of dicts representing all contracted clients of `agreement`
+        for detail pages & official PDFs (Decision Q6 provisional default):
+        - In-scope contacts expose full contact metadata (code, account_type, area/brick, mobile).
+        - Out-of-scope co-clients expose ONLY legal-party identity (name + code/serial),
+          strictly redacting phone, address, area, and brick.
+        """
+        from accounts.permissions import get_scoped_queryset, get_visit_eligible_contacts_queryset
+        from contacts.models import Contact
+
+        contacts = agreement.all_contacts
+        if not contacts:
+            return []
+
+        contact_ids = [c.pk for c in contacts]
+        is_super = bool(
+            viewer and viewer.is_authenticated and (
+                getattr(viewer, 'is_superuser', False)
+                or getattr(viewer, 'is_super_admin', False)
+            )
+        )
+        if is_super:
+            in_scope_ids = set(contact_ids)
+        else:
+            scoped_view = set(
+                get_scoped_queryset(Contact.objects.filter(pk__in=contact_ids), viewer, 'contact', 'view')
+                .values_list('pk', flat=True)
+            )
+            scoped_visit = set(
+                get_visit_eligible_contacts_queryset(Contact.objects.filter(pk__in=contact_ids), viewer)
+                .values_list('pk', flat=True)
+            )
+            in_scope_ids = scoped_view | scoped_visit
+
+        rows = []
+        for c in contacts:
+            in_scope = c.pk in in_scope_ids
+            area_parts = []
+            if in_scope:
+                if getattr(c, 'area_id', None) and c.area:
+                    area_parts.append(c.area.name)
+                if getattr(c, 'brick_id', None) and c.brick and (not area_parts or c.brick.name != area_parts[0]):
+                    area_parts.append(c.brick.name)
+            rows.append({
+                'contact': c,
+                'id': c.pk,
+                'name': c.name,
+                'code': c.code or f"#{c.serial_num}",
+                'in_scope': in_scope,
+                'account_type': (c.account_type or c.customer_category or '') if in_scope else '',
+                'area_brick': ' / '.join(area_parts) if in_scope else '',
+                'mobile': (c.mobile or c.phone or '') if in_scope else '',
+            })
+        return rows
+
+    @staticmethod
+    def _is_enabled(field_cfg, key, default=True):
+        fs = field_cfg.get(key)
+        return bool(fs.is_enabled) if fs is not None else default
+
+    @staticmethod
+    def _is_required(field_cfg, key, default=True):
+        fs = field_cfg.get(key)
+        if fs is None:
+            return default
+        return bool(fs.is_enabled and fs.is_required)
+
+    @classmethod
+    def parse_and_validate_contacts(cls, post_data, user, field_cfg, existing_agreement=None):
+        """
+        Parse & validate multi-client IDs from `related_contacts` (with fallback to legacy
+        single `customer` param). Returns:
+        - `None` when `related_contacts` is disabled in settings (preserve historical values!).
+        - Ordered list of validated `Contact` instances otherwise.
+        """
+        from contacts.models import Contact
+
+        if not cls._is_enabled(field_cfg, 'related_contacts', True):
+            return None
+
+        raw_ids = []
+        if hasattr(post_data, 'getlist'):
+            raw_ids = [x.strip() for x in post_data.getlist('related_contacts') if str(x).strip()]
+            if not raw_ids:
+                single_cust = (post_data.get('customer') or '').strip()
+                if single_cust:
+                    raw_ids = [single_cust]
+        elif isinstance(post_data, dict):
+            vals = post_data.get('related_contacts')
+            if isinstance(vals, (list, tuple)):
+                raw_ids = [str(x).strip() for x in vals if str(x).strip()]
+            elif post_data.get('customer'):
+                raw_ids = [str(post_data.get('customer')).strip()]
+
+        seen = set()
+        ordered_ids = []
+        for raw in raw_ids:
+            try:
+                cid = int(raw)
+            except (ValueError, TypeError):
+                raise ValidationError("معرّف أحد العملاء المحددين غير صالح.")
+            if cid not in seen:
+                seen.add(cid)
+                ordered_ids.append(cid)
+
+        if not ordered_ids:
+            if cls._is_required(field_cfg, 'related_contacts', True):
+                lbl = field_cfg['related_contacts'].label_ar if 'related_contacts' in field_cfg else 'العملاء المرتبطون'
+                raise ValidationError(f"حقل «{lbl}» إلزامي — يرجى اختيار عميل واحد على الأقل.")
+            return []
+
+        eligible_ids = set(
+            cls.get_eligible_contacts_qs(user).filter(pk__in=ordered_ids).values_list('pk', flat=True)
+        )
+        existing_ids = set()
+        if existing_agreement and existing_agreement.pk:
+            existing_ids = {c.pk for c in existing_agreement.all_contacts}
+
+        allowed_ids = eligible_ids | existing_ids
+        unauthorized = [cid for cid in ordered_ids if cid not in allowed_ids]
+        if unauthorized:
+            raise ValidationError("لا يمكنك ربط عميل غير نشط أو خارج نطاق صلاحياتك الجغرافية.")
+
+        contact_map = {
+            c.pk: c for c in Contact.objects.filter(pk__in=ordered_ids).select_related('area', 'brick')
+        }
+        return [contact_map[cid] for cid in ordered_ids if cid in contact_map]
+
+    @classmethod
+    def parse_and_validate_products(cls, post_data, field_cfg):
+        """
+        Parse & validate `product_id[]` + `product_qty[]` pairs.
+        Enforces Decision Q5-A: positive whole integers (`>= 1`), no duplicate products,
+        and active catalog products only.
+        Returns `None` when `products` is disabled in settings (preserve historical items!).
+        """
+        from catalog.models import Product
+        from master_data.validation_utils import parse_positive_integer_quantity
+
+        if not cls._is_enabled(field_cfg, 'products', True):
+            return None
+
+        if hasattr(post_data, 'getlist'):
+            raw_pids = post_data.getlist('product_id[]') or post_data.getlist('product_id')
+            raw_qtys = post_data.getlist('product_qty[]') or post_data.getlist('product_qty')
+        else:
+            raw_pids = post_data.get('product_id[]') or post_data.get('product_id') or []
+            raw_qtys = post_data.get('product_qty[]') or post_data.get('product_qty') or []
+
+        pairs = []
+        for idx, raw_pid in enumerate(raw_pids):
+            pid_str = str(raw_pid or '').strip()
+            qty_str = str(raw_qtys[idx] if idx < len(raw_qtys) else '').strip()
+            if not pid_str and not qty_str:
+                continue
+            try:
+                pid = int(pid_str)
+            except (ValueError, TypeError):
+                raise ValidationError("معرّف أحد المنتجات المحددة غير صالح.")
+            pairs.append((pid, qty_str))
+
+        if not pairs:
+            if cls._is_required(field_cfg, 'products', True):
+                lbl = field_cfg['products'].label_ar if 'products' in field_cfg else 'المنتجات والكميات'
+                raise ValidationError(f"حقل «{lbl}» إلزامي — يرجى اختيار منتج واحد على الأقل مع تحديد الكمية.")
+            return []
+
+        seen_pids = set()
+        for pid, _ in pairs:
+            if pid in seen_pids:
+                raise ValidationError("لا يمكن تكرار نفس المنتج أكثر من مرة داخل نفس الاتفاقية.")
+            seen_pids.add(pid)
+
+        products_map = {
+            p.pk: p for p in Product.objects.filter(pk__in=seen_pids, is_active=True)
+        }
+        resolved = []
+        for order_idx, (pid, qty_str) in enumerate(pairs, start=1):
+            product = products_map.get(pid)
+            if product is None:
+                raise ValidationError("أحد المنتجات المحددة غير موجود أو غير نشط في دليل المنتجات.")
+            qty = parse_positive_integer_quantity(qty_str, item_label=product.name)
+            resolved.append({
+                'product': product,
+                'quantity': qty,
+                'order': order_idx * 10,
+            })
+        return resolved
+
+    @classmethod
+    def _sync_contacts_and_products(cls, agreement, contacts_list, products_list):
+        from activities.models import AgreementProductItem
+
+        if contacts_list is not None:
+            agreement.related_contacts.set(contacts_list)
+            # Keep legacy `customer` FK synchronized with related_contacts
+            if contacts_list:
+                if not agreement.customer_id or all(c.pk != agreement.customer_id for c in contacts_list):
+                    agreement.customer = contacts_list[0]
+                    agreement.save(update_fields=['customer'])
+            elif agreement.customer_id is not None:
+                agreement.customer = None
+                agreement.save(update_fields=['customer'])
+
+        if products_list is not None:
+            agreement.product_items.all().delete()
+            if products_list:
+                AgreementProductItem.objects.bulk_create([
+                    AgreementProductItem(
+                        agreement=agreement,
+                        product=item['product'],
+                        quantity=item['quantity'],
+                        product_name_snapshot=item['product'].name,
+                        product_sku_snapshot=item['product'].sku_code or '',
+                        product_unit_snapshot=item['product'].unit or '',
+                        order=item['order'],
+                    )
+                    for item in products_list
+                ])
+
+    @classmethod
+    @transaction.atomic
+    def create_agreement(cls, user, form, post_data, request=None):
+        """
+        Atomically create an Agreement with multi-client sync, multi-product items,
+        auto-approval rules, ApprovalAuditLog, and SecurityAuditLog.
+        """
+        from master_data.models import LocationSettings
+        from master_data.services import SettingsService
+        from accounts.permissions import has_perm_or_admin
+        from accounts.services import AuditLogService
+        from activities.models import ApprovalAuditLog
+
+        field_cfg = SettingsService.get_agreement_field_config_map(request=request)
+        contacts_list = cls.parse_and_validate_contacts(post_data, user, field_cfg, existing_agreement=None)
+        products_list = cls.parse_and_validate_products(post_data, field_cfg)
+
+        agreement = form.save(commit=False)
+        agreement.created_by = user
+        agreement.updated_by = user
+
+        if contacts_list is not None:
+            agreement.customer = contacts_list[0] if contacts_list else None
+        if not cls._is_enabled(field_cfg, 'amount', True):
+            agreement.amount = Decimal('0.00')
+        elif agreement.amount is None:
+            agreement.amount = Decimal('0.00')
+        if agreement.position_id and agreement.position:
+            agreement.position_label_snapshot = agreement.position.name
+
+        loc_settings = LocationSettings.get_settings()
+        if not loc_settings.require_manager_approval_for_agreements or has_perm_or_admin(user, 'activities:agreements/approve'):
+            agreement.status = 'done'
+            agreement.approved_by = user
+            agreement.approved_at = timezone.now()
+        else:
+            agreement.status = 'new'
+
+        agreement.save()
+        cls._sync_contacts_and_products(agreement, contacts_list, products_list)
+
+        after_snap = _agreement_snapshot(agreement)
+        ApprovalAuditLog.objects.create(
+            record_type='agreement',
+            agreement=agreement,
+            action='created',
+            actor=user,
+            status_before='',
+            status_after=agreement.status,
+            reason='إنشاء اتفاقية جديدة',
+            changes=[
+                {'field': 'العنوان', 'old': '-', 'new': agreement.title},
+                {'field': 'العملاء المرتبطون', 'old': '-', 'new': after_snap.get('related_contacts_display') or '-'},
+                {'field': 'موقف الاتفاقية', 'old': '-', 'new': after_snap.get('position_name') or '-'},
+                {'field': 'المنتجات والكميات', 'old': '-', 'new': after_snap.get('products_display') or '-'},
+                {'field': 'المبلغ', 'old': '-', 'new': f"{agreement.amount} ج.م"},
+                {'field': 'الحالة', 'old': '-', 'new': agreement.status_display_ar},
+            ],
+            ip_address=request.META.get('REMOTE_ADDR') if request else None,
+        )
+        AuditLogService.log(
+            action='create',
+            action_type='AGREEMENT_CREATED',
+            module='activities',
+            actor=user,
+            record_id=agreement.pk,
+            record_name=f"اتفاقية #{agreement.serial_num}",
+            description=f"إنشاء الاتفاقية #{agreement.serial_num} ({after_snap.get('related_contacts_display') or 'بدون عملاء'})",
+            new_values=after_snap,
+            status='SUCCESS',
+            request=request,
+        )
+        return agreement
+
+    @classmethod
+    @transaction.atomic
+    def update_agreement(cls, agreement, user, form, post_data, request=None):
+        """
+        Atomically update an unapproved Agreement, preserving stored values for any
+        field disabled in AgreementFieldSetting.
+        """
+        from master_data.services import SettingsService
+        from accounts.permissions import is_manager_or_higher
+        from accounts.services import AuditLogService
+        from activities.models import ApprovalAuditLog
+
+        field_cfg = SettingsService.get_agreement_field_config_map(request=request)
+        before_snap = _agreement_snapshot(agreement)
+        orig_position_id = agreement.position_id
+        orig_position_snap = agreement.position_label_snapshot
+        orig_amount = agreement.amount
+        orig_description = agreement.description
+
+        contacts_list = cls.parse_and_validate_contacts(post_data, user, field_cfg, existing_agreement=agreement)
+        products_list = cls.parse_and_validate_products(post_data, field_cfg)
+
+        agreement = form.save(commit=False)
+        agreement.updated_by = user
+
+        # Strictly preserve disabled fields on edit!
+        if not cls._is_enabled(field_cfg, 'position', True):
+            agreement.position_id = orig_position_id
+            agreement.position_label_snapshot = orig_position_snap
+        else:
+            agreement.position_label_snapshot = agreement.position.name if agreement.position_id and agreement.position else ''
+
+        if not cls._is_enabled(field_cfg, 'amount', True):
+            agreement.amount = orig_amount
+        elif agreement.amount is None:
+            agreement.amount = Decimal('0.00')
+
+        if not cls._is_enabled(field_cfg, 'description', True):
+            agreement.description = orig_description
+
+        if before_snap['status'] == 'disapproved':
+            agreement.status = 'new'
+            agreement.waiting_for_reapproval = True
+            agreement.approved_by = None
+            agreement.approved_at = None
+
+        agreement.save()
+        cls._sync_contacts_and_products(agreement, contacts_list, products_list)
+
+        # Clear prefetch cache so snapshot reads updated M2M/items
+        if hasattr(agreement, '_prefetched_objects_cache'):
+            agreement._prefetched_objects_cache = {}
+
+        after_snap = _agreement_snapshot(agreement)
+        diffs = _diff_agreement_fields(before_snap, after_snap)
+
+        if diffs:
+            action_choice = 'resubmitted' if before_snap['status'] == 'disapproved' else (
+                'edited_by_manager' if is_manager_or_higher(user) else 'submitted'
+            )
+            ApprovalAuditLog.objects.create(
+                record_type='agreement',
+                agreement=agreement,
+                action=action_choice,
+                actor=user,
+                status_before=before_snap['status'],
+                status_after=agreement.status,
+                reason=f"تعديل بيانات الاتفاقية ({len(diffs)} حقول معدلة)",
+                changes=diffs,
+                approval_required=(agreement.status == 'new'),
+                ip_address=request.META.get('REMOTE_ADDR') if request else None,
+            )
+            AuditLogService.log(
+                action='update',
+                action_type='AGREEMENT_UPDATED',
+                module='activities',
+                actor=user,
+                record_id=agreement.pk,
+                record_name=f"اتفاقية #{agreement.serial_num}",
+                description=f"تحديث بيانات الاتفاقية #{agreement.serial_num} ({len(diffs)} حقول)",
+                previous_values=before_snap,
+                new_values=after_snap,
+                status='SUCCESS',
+                request=request,
+            )
+        return agreement
 
 
 def build_agreement_timeline(agreement):
@@ -2332,6 +2744,7 @@ def build_agreement_timeline(agreement):
     )
 
     # 1. Creation milestone
+    contacts_lbl = '، '.join(c.name for c in agreement.all_contacts) or '-'
     events.append({
         'timestamp': agreement.created_at,
         'title': f"إنشاء الاتفاقية #{agreement.serial_num}",
@@ -2339,13 +2752,14 @@ def build_agreement_timeline(agreement):
         'icon': 'handshake',
         'color': 'teal',
         'details': (
-            f"تم إنشاء الاتفاقية للعميل «{agreement.customer.name if agreement.customer else '-'}» "
+            f"تم إنشاء الاتفاقية للعميل «{contacts_lbl}» "
             f"بقيمة {agreement.amount} ج.م ونوع «{agreement.type.name if agreement.type else '-'}»."
         ),
         'previous_values': None,
         'new_values': {
-            'العميل': agreement.customer.name if agreement.customer else '-',
+            'العملاء المرتبطون': contacts_lbl,
             'العنوان': agreement.title,
+            'موقف الاتفاقية': agreement.position_display_label or '-',
             'المبلغ': f"{agreement.amount} ج.م",
             'التاريخ': agreement.date.strftime('%Y-%m-%d') if agreement.date else '-',
             'الحالة': agreement.status_display_ar,

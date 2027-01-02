@@ -3317,6 +3317,7 @@ def payroll_list(request):
         'stats': stats,
         'can_prepare': can_prepare_perm,
         'can_delete_payroll': can_delete_payroll_perm,
+        'can_export': has_perm_or_admin(request.user, 'hr:payroll/export'),
     })
 
 
@@ -3736,12 +3737,17 @@ def payroll_disburse_entry(request, entry_id):
     return _safe_redirect(request, request.POST.get('next', ''), 'hr_payroll_detail', pk=entry.payroll_run_id)
 
 
-@require_permission(['hr:payroll/view', 'hr:self_service/view'])
-def payroll_entry_payslip(request, entry_id):
+def _get_authorized_payslip_entry(request, entry_id):
+    """
+    Shared dual-authorization loader for individual payslip HTML view and PDF endpoint:
+    - Employee self-service (`hr:self_service/view`): own approved/partially_paid/paid entries only.
+    - HR/Finance (`hr:payroll/view`): object-level DataScope (`view`) on `PayrollEntry`.
+    """
     entry = get_object_or_404(
         PayrollEntry.objects.select_related(
-            'payroll_run', 'employee', 'employee__department', 'employee__job_title', 'custody_vault'
-        ).prefetch_related('disbursements__vault'),
+            'payroll_run', 'employee', 'employee__department', 'employee__job_title',
+            'employee__assigned_branch', 'branch_snapshot', 'custody_vault',
+        ).prefetch_related('disbursements__vault', 'adjustments'),
         pk=entry_id,
     )
     is_self = bool(entry.employee.user_id and entry.employee.user_id == request.user.pk)
@@ -3754,6 +3760,12 @@ def payroll_entry_payslip(request, entry_id):
             raise PermissionDenied("غير مصرح لك بعرض قسيمة راتب هذا الموظف.")
         if not can_user_access_object(request.user, entry, 'view'):
             raise PermissionDenied("قسيمة الراتب خارج نطاق صلاحياتك.")
+    return entry
+
+
+@require_permission(['hr:payroll/view', 'hr:self_service/view'])
+def payroll_entry_payslip(request, entry_id):
+    entry = _get_authorized_payslip_entry(request, entry_id)
     can_manage_entry = bool(
         can_user_access_object(request.user, entry.payroll_run, 'manage')
         and can_user_access_object(request.user, entry, 'manage')
@@ -3779,6 +3791,96 @@ def payroll_entry_payslip(request, entry_id):
         'payout_method_choices': Employee.PAYOUT_METHODS,
         'today': timezone.localdate(),
     })
+
+
+@require_permission(['hr:payroll/view', 'hr:self_service/view'])
+def payroll_entry_payslip_pdf(request, entry_id):
+    """
+    Unified ReportLab PDF endpoint for an individual employee payslip.
+    Supports inline browser preview (default) and attachment download (`?download=1`).
+    """
+    from master_data.pdf_core import pdf_http_response
+    from master_data.pdf_service import generate_payslip_pdf
+    from accounts.services import AuditLogService
+
+    entry = _get_authorized_payslip_entry(request, entry_id)
+
+    def _b(name, default=True):
+        val = request.GET.get(name)
+        if val is None:
+            return default
+        return str(val).strip().lower() in ('1', 'true', 'yes', 'on')
+
+    opts = {
+        'include_company_info': _b('include_company_info', True),
+        'include_adjustments': _b('include_adjustments', True),
+        'include_disbursements': _b('include_disbursements', True),
+        'include_signatures': _b('include_signatures', True),
+    }
+    pdf_bytes, filename = generate_payslip_pdf(entry, options=opts, user=request.user)
+    AuditLogService.log(
+        actor=request.user,
+        action_type='PDF_GENERATED',
+        module='hr',
+        record_id=str(entry.pk),
+        record_name=f"Payslip {entry.payroll_run.run_code} - {entry.employee.full_name}",
+        new_values={'run_code': entry.payroll_run.run_code, 'download': _b('download', False)},
+        description=f"تصدير قسيمة راتب PDF ({entry.employee.full_name} — {entry.payroll_run.run_code})",
+        request=request,
+    )
+    return pdf_http_response(request, pdf_bytes, filename)
+
+
+@require_permission('hr:payroll/export')
+def payroll_run_pdf(request, pk):
+    """
+    Unified ReportLab PDF endpoint for a PayrollRun (`?format=detailed|simple`, `?download=1`).
+    Strictly scopes entries via `payrollentry` DataScope so area-scoped managers only see
+    their authorized employees and scoped KPI totals.
+    """
+    from master_data.pdf_core import pdf_http_response
+    from master_data.pdf_service import generate_payroll_run_pdf
+    from accounts.services import AuditLogService
+
+    scoped_runs = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'view')
+    run = get_object_or_404(scoped_runs.select_related('accrual_journal_entry', 'approved_by'), pk=pk)
+
+    scoped_entries = list(
+        get_scoped_queryset(
+            run.entries.select_related(
+                'payroll_run', 'employee', 'employee__job_title', 'employee__department', 'branch_snapshot'
+            ).order_by('employee__full_name', 'id'),
+            request.user, 'payrollentry', 'view',
+        )
+    )
+
+    fmt = (request.GET.get('format') or 'detailed').strip().lower()
+    if fmt not in ('simple', 'detailed'):
+        fmt = 'detailed'
+
+    def _b(name, default=True):
+        val = request.GET.get(name)
+        if val is None:
+            return default
+        return str(val).strip().lower() in ('1', 'true', 'yes', 'on')
+
+    opts = {
+        'include_company_info': _b('include_company_info', True),
+        'include_signatures': _b('include_signatures', True),
+        'include_notes': _b('include_notes', True),
+    }
+    pdf_bytes, filename = generate_payroll_run_pdf(run, scoped_entries, fmt=fmt, options=opts, user=request.user)
+    AuditLogService.log(
+        actor=request.user,
+        action_type='PDF_GENERATED',
+        module='hr',
+        record_id=str(run.pk),
+        record_name=run.run_code,
+        new_values={'format': fmt, 'entries_count': len(scoped_entries), 'download': _b('download', False)},
+        description=f"تصدير كشف المرتبات PDF ({run.run_code} — {'مختصر' if fmt == 'simple' else 'مفصل'}, {len(scoped_entries)} موظف)",
+        request=request,
+    )
+    return pdf_http_response(request, pdf_bytes, filename)
 
 
 @require_POST

@@ -240,13 +240,26 @@ def list_suggestions_api(request):
         if not has_perm_or_admin(request.user, 'activities:agreements/list'):
             return JsonResponse({'error': 'غير مصرح'}, status=403)
         from activities.models import Agreement
-        qs = get_scoped_queryset(Agreement.objects.select_related('customer').order_by('-id'), request.user, 'agreement')
-        qs = filter_by_arabic_search(qs, ['title', 'customer__name', 'customer__code'], q, raw_fields=['customer__code'], numeric_id_field='serial_num')
+        qs = get_scoped_queryset(
+            Agreement.objects.select_related('customer', 'position').prefetch_related('related_contacts').order_by('-id'),
+            request.user, 'agreement',
+        )
+        qs = filter_by_arabic_search(
+            qs,
+            ['title', 'customer__name', 'customer__code', 'related_contacts__name', 'related_contacts__code'],
+            q,
+            raw_fields=['customer__code', 'related_contacts__code'],
+            numeric_id_field='serial_num',
+        ).distinct()
         for obj in qs[:limit]:
+            contacts = obj.all_contacts
+            cust_label = contacts[0].name if contacts else '—'
+            if len(contacts) > 1:
+                cust_label = f"{cust_label} (+{len(contacts) - 1})"
             results.append({
                 'value': obj.title,
                 'label': f"#{obj.serial_num} — {obj.title}",
-                'subtext': f"{obj.customer.name} | {obj.amount:,.2f} ج.م",
+                'subtext': f"{cust_label} | {obj.amount:,.2f} ج.م",
             })
 
     elif module == 'users':

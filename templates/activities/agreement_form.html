@@ -1,79 +1,149 @@
 {% extends 'layouts/base.html' %}
+{% load erp_tags %}
 
 {% block title %}{{ title }}{% endblock %}
 
 
 {% block content %}
-<div class="max-w-2xl mx-auto space-y-6">
+<div class="max-w-3xl mx-auto space-y-5">
 
-    <div class="flex items-center gap-3 pb-4 border-b border-slate-200">
-        <a href="{% url 'agreements_list' %}" class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors">
-            <span class="material-symbols-outlined text-lg">arrow_forward</span>
-        </a>
-        <h1 class="text-xl font-black text-slate-900 tracking-tight">{{ title }}</h1>
+    <div class="flex items-center justify-between gap-3 pb-3 border-b border-slate-200">
+        <div class="flex items-center gap-3 min-w-0">
+            <a href="{% if agreement %}{% url 'agreement_detail' agreement.pk %}{% else %}{% url 'agreements_list' %}{% endif %}"
+               class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors shrink-0">
+                <span class="material-symbols-outlined text-lg">arrow_forward</span>
+            </a>
+            <h1 class="text-lg sm:text-xl font-black text-slate-900 tracking-tight truncate">{{ title }}</h1>
+        </div>
     </div>
 
     <div class="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-        <div class="bg-[#27bebe] px-6 py-4 text-white">
+        <div class="bg-[#27bebe] px-5 py-3.5 text-white">
             <h2 class="text-sm font-bold">بيانات الاتفاقية</h2>
-            <p class="text-xs text-white/80">يرجى ملء الحقول المطلوبة بدقة لضمان صحة التعاقد التجاري والمالي.</p>
+            <p class="text-xs text-white/85">الحقول المميزة بـ (*) إلزامية حسب إعدادات الاتفاقيات.</p>
         </div>
 
-        <form method="POST" id="agreement-form" onsubmit="return handleAgreementSubmit(event)" class="p-6 space-y-4">
+        <form method="POST" id="agreement-form" onsubmit="return handleAgreementSubmit(event)" class="p-4 sm:p-6 space-y-5">
             {% csrf_token %}
-            {% if form.non_field_errors %}
+
+            {% if form.non_field_errors or service_errors %}
             <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold space-y-1">
                 {% for err in form.non_field_errors %}<p>{{ err }}</p>{% endfor %}
+                {% for err in service_errors %}<p>{{ err }}</p>{% endfor %}
             </div>
             {% endif %}
 
-            <!-- Customer Picker with Smart Select -->
-            <div class="space-y-1.5 pb-2">
-                <label class="block text-xs font-bold text-slate-700">
-                    العميل <span class="text-rose-500">*</span>
-                </label>
-                {{ form.customer }}
-                {% if form.customer.errors %}<p class="text-xs text-rose-500 mt-1 font-semibold">{{ form.customer.errors.0 }}</p>{% endif %}
-                <p class="text-[11px] text-slate-400">مقيد بالنطاق الجغرافي المصرح لك به</p>
-            </div>
+            {% for fs in ordered_fields %}
+                {% if fs.is_enabled or fs.is_core %}
 
-            <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان <span class="text-rose-500">*</span></label>
-                {{ form.title }}
-                {% if form.title.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.title.errors.0 }}</p>{% endif %}
-            </div>
+                    {% if fs.field_key == 'related_contacts' %}
+                    <div class="space-y-1.5" data-ag-field="related_contacts" data-required="{% if fs.is_required %}1{% else %}0{% endif %}">
+                        {% url 'customers_search_api' as agr_contacts_search_url %}
+                        {% if fs.is_required %}
+                            {% with c_lbl=fs.label_ar|add:" *" %}
+                            {% include 'components/choice_multiselect.html' with component_id='agreement_contacts' field_name='related_contacts' label=c_lbl search_url=agr_contacts_search_url selected_items=selected_contact_items selected_values=selected_contact_ids placeholder='ابحث باسم العميل أو الكود واختر عميلاً أو أكثر...' %}
+                            {% endwith %}
+                        {% else %}
+                            {% include 'components/choice_multiselect.html' with component_id='agreement_contacts' field_name='related_contacts' label=fs.label_ar search_url=agr_contacts_search_url selected_items=selected_contact_items selected_values=selected_contact_ids placeholder='ابحث باسم العميل أو الكود واختر عميلاً أو أكثر...' %}
+                        {% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400">{{ fs.help_text }}</p>{% endif %}
+                    </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">النوع <span class="text-rose-500">*</span></label>
-                    {{ form.type }}
-                    {% if form.type.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.type.errors.0 }}</p>{% endif %}
-                </div>
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">المبلغ (ج.م) <span class="text-rose-500">*</span></label>
-                    {{ form.amount }}
-                    {% if form.amount.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.amount.errors.0 }}</p>{% endif %}
-                </div>
-            </div>
+                    {% elif fs.field_key == 'title' %}
+                    <div>
+                        <label for="{{ form.title.id_for_label }}" class="block text-xs font-bold text-slate-700 mb-1.5">
+                            {{ fs.label_ar }} <span class="text-rose-500">*</span>
+                        </label>
+                        {{ form.title }}
+                        {% if form.title.errors %}<p class="text-xs text-rose-500 mt-1 font-semibold">{{ form.title.errors.0 }}</p>{% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400 mt-1">{{ fs.help_text }}</p>{% endif %}
+                    </div>
 
-            <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5">التاريخ <span class="text-rose-500">*</span></label>
-                {{ form.date }}
-                {% if form.date.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.date.errors.0 }}</p>{% endif %}
-            </div>
+                    {% elif fs.field_key == 'type' %}
+                    <div>
+                        <label for="{{ form.type.id_for_label }}" class="block text-xs font-bold text-slate-700 mb-1.5">
+                            {{ fs.label_ar }} <span class="text-rose-500">*</span>
+                        </label>
+                        {{ form.type }}
+                        {% if form.type.errors %}<p class="text-xs text-rose-500 mt-1 font-semibold">{{ form.type.errors.0 }}</p>{% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400 mt-1">{{ fs.help_text }}</p>{% endif %}
+                    </div>
 
-            <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5">الشروط والتفاصيل</label>
-                {{ form.description }}
-                {% if form.description.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.description.errors.0 }}</p>{% endif %}
-            </div>
+                    {% elif fs.field_key == 'position' %}
+                    <div>
+                        <label for="{{ form.position.id_for_label }}" class="block text-xs font-bold text-slate-700 mb-1.5">
+                            {{ fs.label_ar }}{% if fs.is_required %} <span class="text-rose-500">*</span>{% endif %}
+                        </label>
+                        {{ form.position }}
+                        {% if form.position.errors %}<p class="text-xs text-rose-500 mt-1 font-semibold">{{ form.position.errors.0 }}</p>{% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400 mt-1">{{ fs.help_text }}</p>{% endif %}
+                    </div>
+
+                    {% elif fs.field_key == 'amount' %}
+                    <div>
+                        <label for="{{ form.amount.id_for_label }}" class="block text-xs font-bold text-slate-700 mb-1.5">
+                            {{ fs.label_ar }}{% if fs.is_required %} <span class="text-rose-500">*</span>{% endif %}
+                        </label>
+                        {{ form.amount }}
+                        {% if form.amount.errors %}<p class="text-xs text-rose-500 mt-1 font-semibold">{{ form.amount.errors.0 }}</p>{% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400 mt-1">{{ fs.help_text }}</p>{% endif %}
+                    </div>
+
+                    {% elif fs.field_key == 'date' %}
+                    <div>
+                        <label for="{{ form.date.id_for_label }}" class="block text-xs font-bold text-slate-700 mb-1.5">
+                            {{ fs.label_ar }} <span class="text-rose-500">*</span>
+                        </label>
+                        {{ form.date }}
+                        {% if form.date.errors %}<p class="text-xs text-rose-500 mt-1 font-semibold">{{ form.date.errors.0 }}</p>{% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400 mt-1">{{ fs.help_text }}</p>{% endif %}
+                    </div>
+
+                    {% elif fs.field_key == 'products' %}
+                    <div class="space-y-3 p-3.5 sm:p-4 rounded-xl bg-slate-50/70 border border-slate-200/80" data-ag-field="products" data-required="{% if fs.is_required %}1{% else %}0{% endif %}">
+                        {% url 'catalog_products_search_api' as agr_products_search_url %}
+                        {% if fs.is_required %}
+                            {% with p_lbl=fs.label_ar|add:" *" %}
+                            {% include 'components/choice_multiselect.html' with component_id='agreement_products' field_name='_agreement_prod_picker' label=p_lbl search_url=agr_products_search_url selected_items=selected_product_picker_items selected_values=selected_product_picker_ids placeholder='ابحث باسم المنتج أو كود SKU واختر منتجاً أو أكثر...' %}
+                            {% endwith %}
+                        {% else %}
+                            {% include 'components/choice_multiselect.html' with component_id='agreement_products' field_name='_agreement_prod_picker' label=fs.label_ar search_url=agr_products_search_url selected_items=selected_product_picker_items selected_values=selected_product_picker_ids placeholder='ابحث باسم المنتج أو كود SKU واختر منتجاً أو أكثر...' %}
+                        {% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400">{{ fs.help_text }}</p>{% endif %}
+
+                        <!-- Dynamic Per-Product Quantity Rows (Desktop & Mobile Safe) -->
+                        <div id="agreement-products-qty-wrap" class="space-y-2 {% if not submitted_product_items %}hidden{% endif %}">
+                            <div class="flex items-center justify-between text-[11px] font-bold text-slate-600 px-1">
+                                <span>الكميات المطلوبة لكل منتج</span>
+                                <span id="agreement-products-count" class="font-mono text-[#1a8b8b]">{{ submitted_product_items|length }} صنف</span>
+                            </div>
+                            <div id="agreement-products-rows" class="space-y-2"></div>
+                        </div>
+                    </div>
+
+                    {% elif fs.field_key == 'description' %}
+                    <div>
+                        <label for="{{ form.description.id_for_label }}" class="block text-xs font-bold text-slate-700 mb-1.5">
+                            {{ fs.label_ar }}{% if fs.is_required %} <span class="text-rose-500">*</span>{% endif %}
+                        </label>
+                        {{ form.description }}
+                        {% if form.description.errors %}<p class="text-xs text-rose-500 mt-1 font-semibold">{{ form.description.errors.0 }}</p>{% endif %}
+                        {% if fs.help_text %}<p class="text-[11px] text-slate-400 mt-1">{{ fs.help_text }}</p>{% endif %}
+                    </div>
+                    {% endif %}
+
+                {% endif %}
+            {% endfor %}
 
             <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
-                <a href="{% url 'agreements_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">
+                <a href="{% if agreement %}{% url 'agreement_detail' agreement.pk %}{% else %}{% url 'agreements_list' %}{% endif %}"
+                   class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors min-h-[40px] inline-flex items-center">
                     إلغاء
                 </a>
-                <button type="submit" class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
-                    حفظ البيانات
+                <button type="submit"
+                        class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px] inline-flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-base">save</span>
+                    <span>حفظ الاتفاقية</span>
                 </button>
             </div>
         </form>
@@ -81,13 +151,189 @@
 
 </div>
 
+{{ submitted_product_items|json_script:"agreement-initial-products-data" }}
+
 <script>
+(function () {
+    const rowsContainer = document.getElementById('agreement-products-rows');
+    const qtyWrap = document.getElementById('agreement-products-qty-wrap');
+    const countEl = document.getElementById('agreement-products-count');
+    const pickerWrapper = document.getElementById('agreement_products_choice_wrapper');
+
+    // Cache of product metadata (label, unit, qty) keyed by string product ID
+    const productState = new Map();
+
+    const initScript = document.getElementById('agreement-initial-products-data');
+    if (initScript) {
+        try {
+            const parsed = JSON.parse(initScript.textContent || '[]');
+            parsed.forEach(item => {
+                const pid = String(item.product_id || '').trim();
+                if (!pid) return;
+                productState.set(pid, {
+                    id: pid,
+                    label: item.label || item.name || ('#' + pid),
+                    unit: item.unit || '',
+                    qty: String(item.quantity || '1'),
+                });
+            });
+        } catch (e) {}
+    }
+
+    function readLabelFromChipOrOption(pid) {
+        const chipsHost = document.getElementById('agreement_products_selected_choices_chips');
+        if (chipsHost) {
+            const chip = chipsHost.querySelector('[data-choice-val="' + CSS.escape(pid) + '"]');
+            if (chip) {
+                const sp = chip.querySelector('span');
+                if (sp && sp.textContent.trim()) return sp.textContent.trim();
+            }
+        }
+        return '#' + pid;
+    }
+
+    function renderProductRows(orderedIds) {
+        if (!rowsContainer) return;
+        // Preserve any edited quantities from current DOM inputs before re-rendering
+        rowsContainer.querySelectorAll('tr[data-prod-row], div[data-prod-row]').forEach(row => {
+            const pid = row.getAttribute('data-prod-row');
+            const inp = row.querySelector('input[name="product_qty[]"]');
+            if (pid && inp && productState.has(pid)) {
+                productState.get(pid).qty = inp.value;
+            }
+        });
+
+        rowsContainer.innerHTML = '';
+        orderedIds.forEach(pid => {
+            if (!productState.has(pid)) {
+                productState.set(pid, {
+                    id: pid,
+                    label: readLabelFromChipOrOption(pid),
+                    unit: '',
+                    qty: '1',
+                });
+            }
+            const item = productState.get(pid);
+            const row = document.createElement('div');
+            row.setAttribute('data-prod-row', pid);
+            row.className = 'bg-white border border-slate-200 rounded-xl p-2.5 sm:p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 text-xs';
+
+            const infoDiv = document.createElement('div');
+            infoDiv.className = 'min-w-0 flex-1';
+            const titleEl = document.createElement('div');
+            titleEl.className = 'font-bold text-slate-800 break-words';
+            titleEl.textContent = item.label;
+            infoDiv.appendChild(titleEl);
+            if (item.unit) {
+                const unitEl = document.createElement('div');
+                unitEl.className = 'text-[10px] text-slate-400 mt-0.5';
+                unitEl.textContent = 'الوحدة: ' + item.unit;
+                infoDiv.appendChild(unitEl);
+            }
+
+            const hiddenPid = document.createElement('input');
+            hiddenPid.type = 'hidden';
+            hiddenPid.name = 'product_id[]';
+            hiddenPid.value = pid;
+
+            const ctrlWrap = document.createElement('div');
+            ctrlWrap.className = 'flex items-center gap-2 shrink-0 w-full sm:w-auto justify-between sm:justify-end';
+
+            const qtyLabel = document.createElement('label');
+            qtyLabel.className = 'text-[11px] font-bold text-slate-500';
+            qtyLabel.textContent = 'الكمية:';
+
+            const qtyInput = document.createElement('input');
+            qtyInput.type = 'number';
+            qtyInput.name = 'product_qty[]';
+            qtyInput.min = '1';
+            qtyInput.step = '1';
+            qtyInput.required = true;
+            qtyInput.dir = 'ltr';
+            qtyInput.value = item.qty || '1';
+            qtyInput.className = 'w-24 min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-xs font-bold text-slate-900 text-center focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]';
+            qtyInput.addEventListener('input', function () {
+                if (productState.has(pid)) productState.get(pid).qty = this.value;
+            });
+
+            const rmBtn = document.createElement('button');
+            rmBtn.type = 'button';
+            rmBtn.title = 'إزالة المنتج';
+            rmBtn.className = 'p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 min-w-[36px] min-h-[36px] inline-flex items-center justify-center';
+            rmBtn.innerHTML = '<span class="material-symbols-outlined text-base">delete</span>';
+            rmBtn.addEventListener('click', function () {
+                const chipRm = document.querySelector('#agreement_products_selected_choices_chips button[data-remove-choice="' + CSS.escape(pid) + '"]');
+                if (chipRm) {
+                    chipRm.click();
+                } else {
+                    productState.delete(pid);
+                    row.remove();
+                    syncProductWrapState();
+                }
+            });
+
+            ctrlWrap.appendChild(qtyLabel);
+            ctrlWrap.appendChild(qtyInput);
+            ctrlWrap.appendChild(rmBtn);
+
+            row.appendChild(hiddenPid);
+            row.appendChild(infoDiv);
+            row.appendChild(ctrlWrap);
+            rowsContainer.appendChild(row);
+        });
+
+        syncProductWrapState(orderedIds.length);
+    }
+
+    function syncProductWrapState(countOverride) {
+        const cnt = typeof countOverride === 'number'
+            ? countOverride
+            : (rowsContainer ? rowsContainer.querySelectorAll('[data-prod-row]').length : 0);
+        if (qtyWrap) qtyWrap.classList.toggle('hidden', cnt === 0);
+        if (countEl) countEl.textContent = cnt + ' صنف';
+    }
+
+    if (pickerWrapper) {
+        pickerWrapper.addEventListener('choice-multiselect:change', function (ev) {
+            const vals = (ev.detail && Array.isArray(ev.detail.values)) ? ev.detail.values : [];
+            renderProductRows(vals);
+        });
+    }
+
+    // Render any pre-populated product rows on initial load
+    if (productState.size > 0) {
+        renderProductRows(Array.from(productState.keys()));
+    }
+})();
+
 function handleAgreementSubmit(e) {
-    const djangoSelect = document.getElementById('id_customer') || document.querySelector('select[name="customer"]');
-    if (!djangoSelect || !djangoSelect.value) {
-        window.ERPToast.warning('يرجى اختيار العميل أولاً لحفظ الاتفاقية.');
-        if (e) e.preventDefault();
-        return false;
+    const contactsBlock = document.querySelector('[data-ag-field="related_contacts"]');
+    if (contactsBlock && contactsBlock.getAttribute('data-required') === '1') {
+        const chosenContacts = document.querySelectorAll('#agreement_contacts_selected_choices_chips input[name="related_contacts"]');
+        if (!chosenContacts.length) {
+            if (window.ERPToast) window.ERPToast.warning('يرجى اختيار عميل واحد على الأقل لحفظ الاتفاقية.');
+            if (e) e.preventDefault();
+            return false;
+        }
+    }
+    const productsBlock = document.querySelector('[data-ag-field="products"]');
+    if (productsBlock && productsBlock.getAttribute('data-required') === '1') {
+        const chosenProducts = document.querySelectorAll('#agreement-products-rows input[name="product_id[]"]');
+        if (!chosenProducts.length) {
+            if (window.ERPToast) window.ERPToast.warning('يرجى اختيار منتج واحد على الأقل مع تحديد الكمية.');
+            if (e) e.preventDefault();
+            return false;
+        }
+    }
+    const qtyInputs = document.querySelectorAll('#agreement-products-rows input[name="product_qty[]"]');
+    for (const inp of qtyInputs) {
+        const val = Number(inp.value);
+        if (!Number.isInteger(val) || val < 1) {
+            if (window.ERPToast) window.ERPToast.warning('يجب إدخال كمية صحيحة موجبة (1 فأكثر) لكل منتج.');
+            inp.focus();
+            if (e) e.preventDefault();
+            return false;
+        }
     }
     return true;
 }

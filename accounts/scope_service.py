@@ -651,7 +651,9 @@ class ScopeResolutionService:
                 return queryset.filter(
                     Q(created_by=user) |
                     Q(customer__brick__in=user_bricks) |
-                    Q(customer__area__in=user_bricks)
+                    Q(customer__area__in=user_bricks) |
+                    Q(related_contacts__brick__in=user_bricks) |
+                    Q(related_contacts__area__in=user_bricks)
                 ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
@@ -660,7 +662,9 @@ class ScopeResolutionService:
                     Q(created_by__in=managed_subordinates) |
                     Q(created_by=user) |
                     Q(customer__brick__in=managed_areas) |
-                    Q(customer__area__in=managed_areas)
+                    Q(customer__area__in=managed_areas) |
+                    Q(related_contacts__brick__in=managed_areas) |
+                    Q(related_contacts__area__in=managed_areas)
                 ).distinct()
             return queryset.filter(created_by__in=managed_subordinates).distinct()
 

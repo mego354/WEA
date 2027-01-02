@@ -15,6 +15,52 @@ from master_data.pagination_utils import paginate_queryset
 from master_data.search_utils import filter_by_arabic_search
 
 
+@require_permission([
+    'catalog:products/list',
+    'activities:agreements/list',
+    'activities:agreements/create',
+    'activities:agreements/edit',
+    'sales:orders/create',
+    'purchases:orders/create',
+])
+def catalog_products_search_api(request):
+    """
+    Reusable remote product search API for `choice_multiselect.js` and `smart_select.js`.
+    Returns active products matching Arabic-normalized name, SKU, or barcode.
+    Never exposes purchase costs or restricted financial attributes.
+    """
+    q = (request.GET.get('q') or '').strip()
+    try:
+        limit = min(max(int(request.GET.get('limit', 50)), 1), 100)
+    except (TypeError, ValueError):
+        limit = 50
+    sellable_only = str(request.GET.get('sellable_only', '')).strip().lower() in ('1', 'true', 'yes', 'on')
+
+    qs = Product.objects.select_related('category').filter(is_active=True)
+    if sellable_only:
+        qs = qs.filter(sellable=True)
+    if q:
+        qs = filter_by_arabic_search(qs, ['name', 'sku_code', 'barcode'], q, raw_fields=['sku_code', 'barcode'])
+    qs = qs.order_by('name')
+
+    results = []
+    for p in qs[:limit]:
+        cat_name = p.category.name if p.category_id and p.category else ''
+        sub_parts = [p.sku_code, p.unit, cat_name]
+        results.append({
+            'id': p.id,
+            'text': f"{p.name} ({p.sku_code})" if p.sku_code else p.name,
+            'label': f"{p.name} ({p.sku_code})" if p.sku_code else p.name,
+            'subtext': " | ".join(part for part in sub_parts if part),
+            'name': p.name,
+            'sku_code': p.sku_code or '',
+            'unit': p.unit or '',
+            'category_name': cat_name,
+            'retail_price': str(p.retail_price or Decimal('0.00')),
+        })
+    return JsonResponse({'results': results, 'count': len(results)})
+
+
 @require_permission('catalog:products/list')
 def products_list(request):
     from master_data.filter_utils import parse_multi_int

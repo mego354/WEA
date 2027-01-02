@@ -20,7 +20,16 @@
         <button type="button" onclick="document.getElementById('payrollDeleteModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">حذف الكشف نهائياً</button>
         {% endif %}
       {% endif %}
-      {% if can_export %}<a href="{% url 'hr_payroll_export' run.pk %}" class="px-3.5 py-2 rounded-xl border bg-white text-xs font-bold">تصدير Excel</a>{% endif %}
+      {% if can_export %}
+      <a href="{% url 'hr_payroll_export' run.pk %}" class="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">
+        <span class="material-symbols-outlined text-sm text-emerald-600">download</span>
+        <span>تصدير Excel</span>
+      </a>
+      <button type="button" onclick="openPayrollPdfModal('{% url 'hr_payroll_pdf' run.pk %}', '{{ run.run_code|escapejs }}')" class="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-sm">picture_as_pdf</span>
+        <span>طباعة / PDF</span>
+      </button>
+      {% endif %}
       {% if can_approve %}
       <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_approve' run.pk %}', title: 'اعتماد وترحيل كشف المرتبات', itemName: '{{ run.run_code|escapejs }}', message: 'تأكيد اعتماد كشف المرتبات ({{ run.run_code|escapejs }})؟ سيؤدي ذلك لقفل البدلات والجزاءات والمكافآت وترحيل قيد الاستحقاق المحاسبي.', submitText: 'تأكيد الاعتماد', submitColor: 'bg-emerald-600 hover:bg-emerald-700', icon: 'check_circle', iconColor: 'text-emerald-600 bg-emerald-50'})" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">اعتماد وترحيل الكشف</button>
       {% endif %}
@@ -145,7 +154,11 @@
           </td>
           <td class="p-2">
             <div class="flex flex-wrap items-center gap-1">
-              <a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[10px] font-bold">قسيمة</a>
+              <a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[10px] font-bold">قسيمة</a>
+              <a href="{% url 'hr_payroll_entry_payslip_pdf' e.id %}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded text-[10px] font-bold" title="طباعة قسيمة الراتب PDF">
+                <span class="material-symbols-outlined text-[13px]">picture_as_pdf</span>
+                <span>PDF</span>
+              </a>
               {% if e.can_edit_row %}
               <button type="button" onclick="openPayrollEditModal({{ e.id }}, '{{ e.employee.full_name|escapejs }}', '{{ e.basic_salary|unlocalize }}', '{{ e.allowances|unlocalize }}', '{{ e.overtime|unlocalize }}', '{{ e.incentives_bonuses|unlocalize }}', '{{ e.mobile_deduction|unlocalize }}', '{{ e.insurance_deduction|unlocalize }}', '{{ e.other_deductions|unlocalize }}', '{{ e.collection_custody_deduction|unlocalize }}', '{{ e.advance_deduction|unlocalize }}', '{{ e.notes|escapejs }}', '{{ e.paid_amount|unlocalize }}', '{{ e.net_salary|unlocalize }}', '{% url 'hr_payroll_entry_payslip' e.id %}')" class="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded text-[10px] font-bold">تعديل</button>
               {% endif %}

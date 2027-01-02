@@ -17,7 +17,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from .models import (
-    Agreement, AgreementType, VisitTemplate, VisitTemplateQuestion,
+    Agreement, AgreementType, AgreementPositionOption, VisitTemplate, VisitTemplateQuestion,
     PlannedVisitDay, PlannedVisitItem, Visit, VisitPlan, VisitPlanEditRequest,
     VisitSampleItem, VisitExpense, ApprovalAuditLog, AgendaTodo
 )
@@ -39,7 +39,7 @@ from .services import (
     build_visit_timeline, can_delete_unended_visit, delete_unended_visit,
     _delete_visit_and_related_records,
     can_edit_visit_answers, update_visit_questionnaire_answers,
-    build_agreement_timeline, _agreement_snapshot, _diff_agreement_fields,
+    AgreementService, build_agreement_timeline, _agreement_snapshot, _diff_agreement_fields,
     get_question_product_choices, parse_suggested_products_submission,
     validate_submitted_question_ids,
     preload_visit_qa_product_map, format_answer_for_display,
@@ -163,48 +163,64 @@ def can_assign_other_representative(user):
 # AGREEMENTS MODULE
 # -----------------------------------------------------------------------------
 
-@require_permission('activities:agreements/list')
-def agreements_list(request):
+def _apply_agreements_list_filters(request, qs):
     """
-    List agreements with search, filters, pagination, sum aggregation, and create modal.
-    Matches https://weapharma.bricks-rep.com/agreements
+    Shared filter pipeline for `agreements_list` and `agreements_export` (DRY).
+    Supports multi-client (`related_contacts` + legacy `customer`), `position`, `product`,
+    `type`, `status`, `creator`, `amount_min`/`amount_max`, `main_area`/`brick`,
+    `account_type`, and date range — always using `.distinct()` to prevent duplicate rows.
     """
     from master_data.filter_utils import (
         parse_multi_int,
         parse_multi_str,
-        parse_single_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
     )
+    from catalog.models import Product
 
-    qs = Agreement.objects.select_related('customer', 'customer__area', 'customer__brick', 'type', 'created_by').all().order_by('-serial_num')
-    qs = get_scoped_queryset(qs, request.user, 'agreement')
-
-    # Search with Arabic normalization
-    q = (request.GET.get('search') or request.GET.get('q') or '').strip()
     active_filters = []
 
+    q = (request.GET.get('search') or request.GET.get('q') or '').strip()
     if q:
         qs = filter_by_arabic_search(
             qs,
             q,
-            ['title', 'description', 'customer__name', 'customer__code'],
-            raw_fields=['customer__code'],
+            [
+                'title', 'description',
+                'customer__name', 'customer__code',
+                'related_contacts__name', 'related_contacts__code',
+                'product_items__product_name_snapshot', 'product_items__product_sku_snapshot',
+            ],
+            raw_fields=['customer__code', 'related_contacts__code', 'product_items__product_sku_snapshot'],
             numeric_id_field='serial_num',
-        )
+        ).distinct()
         active_filters.append({'label': 'بحث', 'value': q, 'param': 'search'})
 
-    # Type Filter (multi-select)
     selected_types = parse_multi_int(request.GET, 'type')
-    type_id = str(selected_types[0]) if len(selected_types) == 1 else ''
     if selected_types:
         qs = qs.filter(type_id__in=selected_types)
         for t_obj in AgreementType.objects.filter(id__in=selected_types):
             active_filters.append({'label': 'النوع', 'value': t_obj.name, 'param': 'type', 'remove_value': str(t_obj.id)})
 
-    # Status Filter (Exact 2-status lifecycle: new and done)
-    status = request.GET.get('status')
+    selected_positions = parse_multi_int(request.GET, 'position')
+    if selected_positions:
+        qs = qs.filter(position_id__in=selected_positions)
+        for p_obj in AgreementPositionOption.objects.filter(id__in=selected_positions):
+            active_filters.append({'label': 'موقف الاتفاقية', 'value': p_obj.name, 'param': 'position', 'remove_value': str(p_obj.id)})
+
+    selected_product_ids = parse_multi_int(request.GET, 'product')
+    selected_product_items = []
+    if selected_product_ids:
+        qs = qs.filter(product_items__product_id__in=selected_product_ids).distinct()
+        prod_map = {p.id: p for p in Product.objects.filter(id__in=selected_product_ids)}
+        for pid in selected_product_ids:
+            p_obj = prod_map.get(pid)
+            lbl = f"{p_obj.name} ({p_obj.sku_code})" if p_obj and p_obj.sku_code else (p_obj.name if p_obj else str(pid))
+            selected_product_items.append({'value': str(pid), 'label': lbl})
+            active_filters.append({'label': 'المنتج', 'value': lbl, 'param': 'product', 'remove_value': str(pid)})
+
+    status = (request.GET.get('status') or '').strip()
     if status:
         if status == 'done':
             qs = qs.filter(status__in=['done', 'approved'])
@@ -217,12 +233,12 @@ def agreements_list(request):
             status_labels = dict(Agreement.STATUS_CHOICES)
             active_filters.append({'label': 'الحالة', 'value': status_labels.get(status, status), 'param': 'status'})
 
-    # Customer Filter (multi-select, safe int parsing)
     selected_customer_ids = parse_multi_int(request.GET, 'customer')
-    customer_id = str(selected_customer_ids[0]) if len(selected_customer_ids) == 1 else ''
     selected_customer_items = []
     if selected_customer_ids:
-        qs = qs.filter(customer_id__in=selected_customer_ids)
+        qs = qs.filter(
+            Q(customer_id__in=selected_customer_ids) | Q(related_contacts__id__in=selected_customer_ids)
+        ).distinct()
         scoped_cust_map = {
             c.id: c
             for c in get_scoped_queryset(Contact.objects.filter(id__in=selected_customer_ids), request.user, 'contact')
@@ -233,7 +249,6 @@ def agreements_list(request):
             selected_customer_items.append({'value': str(cid), 'label': lbl})
             active_filters.append({'label': 'العميل', 'value': lbl, 'param': 'customer', 'remove_value': str(cid)})
 
-    # Assignee Filter (created_by, multi-select, strictly scoped)
     visible_users_qs = get_visible_assignees_queryset(request.user, 'activities')
     raw_creator_ids = parse_multi_int(request.GET, 'creator')
     selected_creators = []
@@ -251,11 +266,9 @@ def agreements_list(request):
                 })
         else:
             qs = qs.none()
-    creator_id = str(selected_creators[0]) if len(selected_creators) == 1 else ''
 
-    # Amount Range Filters (Min & Max with partial boundaries support)
-    amount_min = request.GET.get('amount_min', '').strip()
-    amount_max = request.GET.get('amount_max', '').strip()
+    amount_min = (request.GET.get('amount_min') or '').strip()
+    amount_max = (request.GET.get('amount_max') or '').strip()
     if amount_min:
         try:
             amt_min_val = Decimal(amount_min)
@@ -271,32 +284,35 @@ def agreements_list(request):
         except Exception:
             amount_max = ''
 
-    # Scoped Main Area & Brick multi-select filters (supports main_area/governorate & brick)
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
         request, 'activities',
         area_params=('main_area', 'governorate', 'area_id'),
         brick_params=('brick', 'brick_id', 'area'),
     )
-    gov_id = str(main_area_ids[0]) if len(main_area_ids) == 1 else ''
-    brick_id = str(brick_ids[0]) if len(brick_ids) == 1 else ''
-
     if main_area_ids:
-        qs = qs.filter(build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False))
+        qs = qs.filter(
+            build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False)
+            | build_contact_area_q(main_area_ids, prefix='related_contacts', include_addresses=False)
+        ).distinct()
         for a_chip in selected_main_areas_chips:
             active_filters.append({'label': 'المحافظة', 'value': a_chip['name'], 'param': 'main_area', 'remove_value': str(a_chip['id'])})
     if brick_ids:
-        qs = qs.filter(build_contact_brick_q(brick_ids, prefix='customer', include_addresses=False))
+        qs = qs.filter(
+            build_contact_brick_q(brick_ids, prefix='customer', include_addresses=False)
+            | build_contact_brick_q(brick_ids, prefix='related_contacts', include_addresses=False)
+        ).distinct()
         for b_chip in selected_bricks_chips:
             active_filters.append({'label': 'المنطقة (Brick)', 'value': b_chip['name'], 'param': 'brick', 'remove_value': str(b_chip['id'])})
 
-    # Account Type multi-select filter
     selected_account_types = parse_multi_str(request.GET, 'account_type')
     if selected_account_types:
-        qs = qs.filter(customer__account_type__in=selected_account_types)
+        qs = qs.filter(
+            Q(customer__account_type__in=selected_account_types)
+            | Q(related_contacts__account_type__in=selected_account_types)
+        ).distinct()
         for at in selected_account_types:
             active_filters.append({'label': 'نوع العميل', 'value': at, 'param': 'account_type', 'remove_value': at})
 
-    # Date Range Filters (Unified resolve_date_range)
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     if parsed_from:
         qs = qs.filter(date__gte=parsed_from)
@@ -305,8 +321,113 @@ def agreements_list(request):
         qs = qs.filter(date__lte=parsed_to)
         active_filters.append({'label': 'إلى تاريخ', 'value': date_to, 'param': 'date_to'})
 
-    # Summary Metrics (matches reference aggregate API - committed amount is done/approved)
-    agreements_agg = qs.aggregate(
+    return qs, {
+        'q': q,
+        'selected_types': selected_types,
+        'selected_positions': selected_positions,
+        'selected_product_ids': selected_product_ids,
+        'selected_product_items': selected_product_items,
+        'status': status,
+        'selected_customer_ids': selected_customer_ids,
+        'selected_customer_items': selected_customer_items,
+        'selected_creators': selected_creators,
+        'amount_min': amount_min,
+        'amount_max': amount_max,
+        'main_area_ids': main_area_ids,
+        'brick_ids': brick_ids,
+        'selected_main_areas_chips': selected_main_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
+        'selected_account_types': selected_account_types,
+        'active_preset': active_preset,
+        'date_from': date_from,
+        'date_to': date_to,
+        'active_filters': active_filters,
+    }
+
+
+def _reconstruct_agreement_form_selections(post_data, agreement=None):
+    """Preserve selected contacts & product+quantity rows on edit or HTTP 400 validation failure."""
+    from catalog.models import Product
+
+    selected_contact_items = []
+    submitted_product_items = []
+
+    if post_data is not None:
+        raw_cids = [x.strip() for x in post_data.getlist('related_contacts') if str(x).strip()]
+        if not raw_cids and (post_data.get('customer') or '').strip():
+            raw_cids = [post_data.get('customer').strip()]
+        int_cids = []
+        for x in raw_cids:
+            if x.isdigit() and int(x) not in int_cids:
+                int_cids.append(int(x))
+        if int_cids:
+            cmap = {c.pk: c for c in Contact.objects.filter(pk__in=int_cids)}
+            for cid in int_cids:
+                c = cmap.get(cid)
+                if c:
+                    selected_contact_items.append({
+                        'value': str(c.pk),
+                        'label': f"{c.name}{f' • {c.code}' if c.code else ''}",
+                    })
+
+        raw_pids = post_data.getlist('product_id[]') or post_data.getlist('product_id')
+        raw_qtys = post_data.getlist('product_qty[]') or post_data.getlist('product_qty')
+        int_pids = [int(x) for x in raw_pids if str(x).strip().isdigit()]
+        pmap = {p.pk: p for p in Product.objects.filter(pk__in=int_pids)} if int_pids else {}
+        for idx, rpid in enumerate(raw_pids):
+            rpid_s = str(rpid or '').strip()
+            rqty_s = str(raw_qtys[idx] if idx < len(raw_qtys) else '').strip()
+            if not rpid_s.isdigit():
+                continue
+            p = pmap.get(int(rpid_s))
+            if p:
+                submitted_product_items.append({
+                    'product_id': str(p.pk),
+                    'name': p.name,
+                    'sku': p.sku_code or '',
+                    'unit': p.unit or '',
+                    'label': f"{p.name} ({p.sku_code})" if p.sku_code else p.name,
+                    'quantity': rqty_s or '1',
+                })
+    elif agreement and agreement.pk:
+        for c in agreement.all_contacts:
+            selected_contact_items.append({
+                'value': str(c.pk),
+                'label': f"{c.name}{f' • {c.code}' if c.code else ''}",
+            })
+        for it in agreement.product_items.select_related('product').order_by('order', 'id'):
+            qty_int = int(it.quantity) if it.quantity == int(it.quantity) else it.quantity
+            submitted_product_items.append({
+                'product_id': str(it.product_id),
+                'name': it.display_product_name,
+                'sku': it.display_product_sku,
+                'unit': it.display_product_unit,
+                'label': f"{it.display_product_name} ({it.display_product_sku})" if it.display_product_sku else it.display_product_name,
+                'quantity': str(qty_int),
+            })
+
+    return selected_contact_items, submitted_product_items
+
+
+@require_permission('activities:agreements/list')
+def agreements_list(request):
+    """
+    List agreements with search, multi-client/position/product filters, pagination,
+    full-queryset KPI aggregation, and unified row actions.
+    """
+    qs = (
+        Agreement.objects
+        .select_related('customer', 'customer__area', 'customer__brick', 'type', 'position', 'created_by')
+        .prefetch_related('related_contacts', 'product_items__product')
+        .all()
+        .order_by('-serial_num')
+    )
+    qs = get_scoped_queryset(qs, request.user, 'agreement')
+    qs, f_state = _apply_agreements_list_filters(request, qs)
+
+    # Aggregate over distinct agreement IDs so multi-client / multi-product joins never inflate totals
+    distinct_ids = qs.values_list('id', flat=True).distinct()
+    agreements_agg = Agreement.objects.filter(id__in=distinct_ids).aggregate(
         total_count=Count('id'),
         all_amount=Sum('amount'),
         done_amount=Sum('amount', filter=Q(status__in=['done', 'approved'])),
@@ -320,62 +441,30 @@ def agreements_list(request):
     done_count = agreements_agg['done_count'] or 0
     new_count = agreements_agg['new_count'] or 0
 
-    # Handle inline Create via POST
+    # Legacy inline POST create support — routed strictly through canonical AgreementService
     if request.method == 'POST' and 'create_agreement' in request.POST:
         if not has_perm_or_admin(request.user, 'activities:agreements/create'):
             return render_forbidden_response(request, "عذراً، لا تملك صلاحية إضافة اتفاقية.")
-        form = AgreementForm(request.POST, user=request.user)
+        form = AgreementForm(request.POST, user=request.user, request=request)
         if form.is_valid():
-            agreement = form.save(commit=False)
-            agreement.created_by = request.user
-            agreement.updated_by = request.user
-            agreement.status = 'new'
-            agreement.save()
-
-            ApprovalAuditLog.objects.create(
-                record_type='agreement',
-                agreement=agreement,
-                action='created',
-                actor=request.user,
-                status_before='',
-                status_after=agreement.status,
-                reason='إنشاء اتفاقية جديدة عبر النافذة السريعة',
-                changes=[
-                    {'field': 'العنوان', 'old': '-', 'new': agreement.title},
-                    {'field': 'العميل', 'old': '-', 'new': agreement.customer.name},
-                    {'field': 'المبلغ', 'old': '-', 'new': f"{agreement.amount} ج.م"},
-                    {'field': 'الحالة', 'old': '-', 'new': agreement.status_display_ar},
-                ],
-                ip_address=request.META.get('REMOTE_ADDR'),
-            )
-            AuditLogService.log(
-                action='create',
-                action_type='AGREEMENT_CREATED',
-                module='activities',
-                actor=request.user,
-                record_id=agreement.pk,
-                record_name=f"اتفاقية #{agreement.serial_num}",
-                description=f"إنشاء الاتفاقية #{agreement.serial_num} للعميل {agreement.customer.name}",
-                new_values={'title': agreement.title, 'amount': str(agreement.amount), 'status': agreement.status, 'customer': agreement.customer.name},
-                status='SUCCESS',
-                request=request,
-            )
-            messages.success(request, f"تم إنشاء الاتفاقية #{agreement.serial_num} بنجاح.")
-            return redirect('agreements_list')
+            try:
+                agreement = AgreementService.create_agreement(request.user, form, request.POST, request=request)
+                messages.success(request, f"تم إنشاء الاتفاقية #{agreement.serial_num} بنجاح.")
+                return redirect('agreements_list')
+            except ValidationError as exc:
+                for msg in (exc.messages if hasattr(exc, 'messages') else [str(exc)]):
+                    messages.error(request, msg)
         else:
             messages.error(request, "يرجى تصحيح الأخطاء في نموذج إنشاء الاتفاقية.")
-    else:
-        form = AgreementForm(initial={'date': timezone.now().date()}, user=request.user)
 
-    # Standardized bounded pagination
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
 
-    # Filter dropdown options (strictly scoped)
     agreement_types = AgreementType.objects.filter(is_active=True)
+    position_options_qs = SettingsService.get_agreement_position_options(active_only=False, request=request)
+    field_config = SettingsService.get_agreement_field_config_map(request=request)
     users = get_visible_assignees_queryset(request.user, 'activities').order_by('first_name', 'username')
     governorates = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'activities')
     bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'activities')
-    customers = get_scoped_queryset(Contact.objects.filter(is_customer=True).exclude(status='inactive'), request.user, 'contact').order_by('name')[:150]
 
     user_scope = ScopeResolutionService.get_user_scope(request.user, 'activities')
     can_filter_creator = (
@@ -399,12 +488,19 @@ def agreements_list(request):
     for a in page_obj.object_list:
         a.user_can_edit = can_edit_agreement(request.user, a)[0]
         a.user_can_delete = can_delete_agreement(request.user, a)[0]
+        a.contacts_list = a.all_contacts
+        a.items_list = list(a.product_items.all())
 
     type_options = [{'value': str(t.id), 'label': t.name} for t in agreement_types]
-    selected_type_str = [str(x) for x in selected_types]
+    selected_type_str = [str(x) for x in f_state['selected_types']]
     selected_type_items = [o for o in type_options if o['value'] in selected_type_str]
+
+    position_options = [{'value': str(p.id), 'label': p.name} for p in position_options_qs]
+    selected_position_str = [str(x) for x in f_state['selected_positions']]
+    selected_position_items = [o for o in position_options if o['value'] in selected_position_str]
+
     creator_options = [{'value': str(u.id), 'label': u.get_full_name() or u.username} for u in users]
-    selected_creator_str = [str(x) for x in selected_creators]
+    selected_creator_str = [str(x) for x in f_state['selected_creators']]
     selected_creator_items = [o for o in creator_options if o['value'] in selected_creator_str]
 
     context = {
@@ -413,44 +509,49 @@ def agreements_list(request):
         'agreements': page_obj.object_list,
         'total_count': paginator.count,
         'total_amount': total_amount,
-        'form': form,
         'agreement_types': agreement_types,
         'type_options': type_options,
         'selected_type_items': selected_type_items,
         'selected_types': selected_type_str,
-        'selected_customer_items': selected_customer_items,
-        'selected_customer_ids': [str(x) for x in selected_customer_ids],
+        'position_options': position_options,
+        'selected_position_items': selected_position_items,
+        'selected_positions': selected_position_str,
+        'selected_product_items': f_state['selected_product_items'],
+        'selected_product_ids': [str(x) for x in f_state['selected_product_ids']],
+        'selected_customer_items': f_state['selected_customer_items'],
+        'selected_customer_ids': [str(x) for x in f_state['selected_customer_ids']],
         'users': users,
         'creator_options': creator_options,
         'selected_creator_items': selected_creator_items,
         'selected_creators': selected_creator_str,
         'governorates': governorates,
         'bricks': bricks,
-        'selected_main_areas_chips': selected_main_areas_chips,
-        'selected_bricks_chips': selected_bricks_chips,
+        'selected_main_areas_chips': f_state['selected_main_areas_chips'],
+        'selected_bricks_chips': f_state['selected_bricks_chips'],
         'account_types': SettingsService.get_account_type_names(request=request),
-        'selected_account_types': selected_account_types,
-        'customers': customers,
+        'selected_account_types': f_state['selected_account_types'],
         'can_filter_creator': can_filter_creator,
-        'selected_q': q,
-        'selected_type': type_id,
-        'selected_status': status,
-        'selected_customer': customer_id,
-        'selected_creator': creator_id,
-        'selected_amount_min': amount_min,
-        'selected_amount_max': amount_max,
-        'selected_governorate': gov_id,
-        'selected_brick': brick_id,
-        'selected_date_from': date_from,
-        'selected_date_to': date_to,
-        'date_from': date_from,
-        'date_to': date_to,
-        'active_preset': active_preset,
-        'active_filters': active_filters,
+        'selected_q': f_state['q'],
+        'selected_type': selected_type_str[0] if len(selected_type_str) == 1 else '',
+        'selected_status': f_state['status'],
+        'selected_customer': str(f_state['selected_customer_ids'][0]) if len(f_state['selected_customer_ids']) == 1 else '',
+        'selected_creator': selected_creator_str[0] if len(selected_creator_str) == 1 else '',
+        'selected_amount_min': f_state['amount_min'],
+        'selected_amount_max': f_state['amount_max'],
+        'selected_governorate': str(f_state['main_area_ids'][0]) if len(f_state['main_area_ids']) == 1 else '',
+        'selected_brick': str(f_state['brick_ids'][0]) if len(f_state['brick_ids']) == 1 else '',
+        'selected_date_from': f_state['date_from'],
+        'selected_date_to': f_state['date_to'],
+        'date_from': f_state['date_from'],
+        'date_to': f_state['date_to'],
+        'active_preset': f_state['active_preset'],
+        'active_filters': f_state['active_filters'],
+        'field_config': field_config,
         'can_manage_approvals': can_manage_approvals(request.user, 'agreements'),
         'can_view_agreement': has_perm_or_admin(request.user, 'activities:agreements/view'),
         'can_create_agreement': has_perm_or_admin(request.user, 'activities:agreements/create'),
         'can_export_agreements': has_perm_or_admin(request.user, 'activities:agreements/export'),
+        'can_pdf_agreements': has_perm_or_admin(request.user, 'activities:agreements/pdf'),
         'stats': agreements_stats,
     }
     return render(request, 'activities/agreements_list.html', context)
@@ -565,8 +666,12 @@ def agreements_bulk_status(request):
 
 @require_permission('activities:agreements/view')
 def agreement_detail(request, pk):
-    """View details of a specific agreement with timeline and permission gating."""
-    agreement = get_object_or_404(Agreement.objects.select_related('customer', 'type', 'created_by', 'updated_by', 'approved_by'), pk=pk)
+    """View details of a specific agreement with multi-client privacy, products, timeline & PDF trigger."""
+    agreement = get_object_or_404(
+        Agreement.objects.select_related('customer', 'type', 'position', 'created_by', 'updated_by', 'approved_by')
+        .prefetch_related('related_contacts__area', 'related_contacts__brick', 'product_items__product'),
+        pk=pk,
+    )
     if not can_user_access_object(request.user, agreement, 'view'):
         return render_forbidden_response(request, "لا يمكنك عرض هذه الاتفاقية خارج نطاق اختصاصك أو منطقتك الجغرافية.")
 
@@ -574,81 +679,111 @@ def agreement_detail(request, pk):
     can_edit = can_edit_agreement(request.user, agreement)[0]
     can_delete = can_delete_agreement(request.user, agreement)[0]
     timeline_events = build_agreement_timeline(agreement)
+    field_config = SettingsService.get_agreement_field_config_map(request=request)
+    contact_rows = AgreementService.build_privacy_safe_contacts(agreement, request.user)
+    product_items = list(agreement.product_items.all())
+    total_product_qty = sum((it.quantity for it in product_items), Decimal('0.00'))
 
     return render(request, 'activities/agreement_detail.html', {
         'agreement': agreement,
+        'field_config': field_config,
+        'contact_rows': contact_rows,
+        'product_items': product_items,
+        'total_product_qty': total_product_qty,
         'can_manage_approvals': can_manage_approvals(request.user, 'agreements'),
         'can_approve_this': can_approve_this,
         'can_edit': can_edit,
         'can_delete': can_delete,
+        'can_pdf': has_perm_or_admin(request.user, 'activities:agreements/pdf'),
         'timeline_events': timeline_events,
     })
 
 
+@require_permission('activities:agreements/pdf')
+def agreement_pdf(request, pk):
+    """Unified ReportLab PDF endpoint for an Agreement (inline preview or ?download=1)."""
+    from master_data.pdf_core import pdf_http_response
+    from master_data.pdf_service import generate_agreement_pdf
+
+    agreement = get_object_or_404(
+        Agreement.objects.select_related('customer', 'type', 'position', 'created_by', 'updated_by', 'approved_by')
+        .prefetch_related('related_contacts__area', 'related_contacts__brick', 'product_items__product'),
+        pk=pk,
+    )
+    if not can_user_access_object(request.user, agreement, 'view'):
+        return render_forbidden_response(request, "لا يمكنك طباعة هذه الاتفاقية خارج نطاق اختصاصك.")
+
+    def _b(name, default=True):
+        val = request.GET.get(name)
+        if val is None:
+            return default
+        return str(val).strip().lower() in ('1', 'true', 'yes', 'on')
+
+    opts = {
+        'include_company_info': _b('include_company_info', True),
+        'include_signatures': _b('include_signatures', True),
+    }
+    pdf_bytes, filename = generate_agreement_pdf(agreement, options=opts, user=request.user)
+    AuditLogService.log(
+        actor=request.user,
+        action_type='PDF_GENERATED',
+        module='activities',
+        record_id=str(agreement.pk),
+        record_name=f"Agreement #{agreement.serial_num}",
+        new_values={'download': _b('download', False)},
+        description=f"تصدير اتفاقية PDF (#{agreement.serial_num} — {agreement.title})",
+        request=request,
+    )
+    return pdf_http_response(request, pdf_bytes, filename)
+
+
 @require_permission('activities:agreements/create')
 def agreement_create(request):
-    """Full-page agreement creation."""
+    """Full-page agreement creation driven by `AgreementFieldSetting` & `AgreementService`."""
+    field_config = SettingsService.get_agreement_field_config_map(request=request)
+    ordered_fields = SettingsService.get_agreement_field_settings(request=request)
+    service_errors = []
+    status_code = 200
+
     if request.method == 'POST':
-        form = AgreementForm(request.POST, user=request.user)
+        form = AgreementForm(request.POST, user=request.user, field_config=field_config, request=request)
         if form.is_valid():
-            agreement = form.save(commit=False)
-            agreement.created_by = request.user
-            agreement.updated_by = request.user
-
-            from master_data.models import LocationSettings
-            loc_settings = LocationSettings.get_settings()
-            if not loc_settings.require_manager_approval_for_agreements or has_perm_or_admin(request.user, 'activities:agreements/approve'):
-                agreement.status = 'done'
-                agreement.approved_by = request.user
-                agreement.approved_at = timezone.now()
-            else:
-                agreement.status = 'new'
-
-            agreement.save()
-
-            ApprovalAuditLog.objects.create(
-                record_type='agreement',
-                agreement=agreement,
-                action='created',
-                actor=request.user,
-                status_before='',
-                status_after=agreement.status,
-                reason='إنشاء اتفاقية جديدة',
-                changes=[
-                    {'field': 'العنوان', 'old': '-', 'new': agreement.title},
-                    {'field': 'العميل', 'old': '-', 'new': agreement.customer.name},
-                    {'field': 'المبلغ', 'old': '-', 'new': f"{agreement.amount} ج.م"},
-                    {'field': 'الحالة', 'old': '-', 'new': agreement.status_display_ar},
-                ],
-                ip_address=request.META.get('REMOTE_ADDR'),
-            )
-            AuditLogService.log(
-                action='create',
-                action_type='AGREEMENT_CREATED',
-                module='activities',
-                actor=request.user,
-                record_id=agreement.pk,
-                record_name=f"اتفاقية #{agreement.serial_num}",
-                description=f"إنشاء الاتفاقية #{agreement.serial_num} للعميل {agreement.customer.name}",
-                new_values={'title': agreement.title, 'amount': str(agreement.amount), 'status': agreement.status, 'customer': agreement.customer.name},
-                status='SUCCESS',
-                request=request,
-            )
-            messages.success(request, f"تم إنشاء الاتفاقية #{agreement.serial_num} بنجاح.")
-            return redirect('agreement_detail', pk=agreement.pk)
+            try:
+                agreement = AgreementService.create_agreement(request.user, form, request.POST, request=request)
+                messages.success(request, f"تم إنشاء الاتفاقية #{agreement.serial_num} بنجاح.")
+                return redirect('agreement_detail', pk=agreement.pk)
+            except ValidationError as exc:
+                service_errors = exc.messages if hasattr(exc, 'messages') else [str(exc)]
+                status_code = 400
+        else:
+            status_code = 400
+        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(request.POST)
     else:
-        form = AgreementForm(initial={'date': timezone.now().date()}, user=request.user)
+        form = AgreementForm(initial={'date': timezone.now().date()}, user=request.user, field_config=field_config, request=request)
+        selected_contact_items, submitted_product_items = [], []
+
     return render(request, 'activities/agreement_form.html', {
         'form': form,
         'title': 'إضافة اتفاقية جديدة',
-        'selected_contact': None,
-    })
+        'field_config': field_config,
+        'ordered_fields': ordered_fields,
+        'selected_contact_items': selected_contact_items,
+        'selected_contact_ids': [x['value'] for x in selected_contact_items],
+        'submitted_product_items': submitted_product_items,
+        'selected_product_picker_items': [{'value': x['product_id'], 'label': x['label']} for x in submitted_product_items],
+        'selected_product_picker_ids': [x['product_id'] for x in submitted_product_items],
+        'service_errors': service_errors,
+    }, status=status_code)
 
 
 @require_permission('activities:agreements/edit')
 def agreement_edit(request, pk):
     """Edit agreement (allowed strictly if status is unapproved: new or disapproved)."""
-    agreement = get_object_or_404(Agreement, pk=pk)
+    agreement = get_object_or_404(
+        Agreement.objects.select_related('customer', 'type', 'position')
+        .prefetch_related('related_contacts', 'product_items__product'),
+        pk=pk,
+    )
     if not can_user_access_object(request.user, agreement, 'view'):
         return render_forbidden_response(request, "لا يمكنك تعديل هذه الاتفاقية خارج نطاق اختصاصك أو منطقتك الجغرافية.")
 
@@ -660,65 +795,41 @@ def agreement_edit(request, pk):
     if not allowed:
         return render_forbidden_response(request, reason)
 
-    before_snap = _agreement_snapshot(agreement)
+    field_config = SettingsService.get_agreement_field_config_map(request=request)
+    ordered_fields = SettingsService.get_agreement_field_settings(request=request)
+    service_errors = []
+    status_code = 200
 
     if request.method == 'POST':
-        form = AgreementForm(request.POST, instance=agreement, user=request.user)
+        form = AgreementForm(request.POST, instance=agreement, user=request.user, field_config=field_config, request=request)
         if form.is_valid():
-            agreement = form.save(commit=False)
-            agreement.updated_by = request.user
-
-            # If editing a disapproved agreement, transition back to pending approval
-            if before_snap['status'] == 'disapproved':
-                agreement.status = 'new'
-                agreement.waiting_for_reapproval = True
-                agreement.approved_by = None
-                agreement.approved_at = None
-
-            agreement.save()
-            after_snap = _agreement_snapshot(agreement)
-            diffs = _diff_agreement_fields(before_snap, after_snap)
-
-            if diffs:
-                action_choice = 'resubmitted' if before_snap['status'] == 'disapproved' else (
-                    'edited_by_manager' if is_manager_or_higher(request.user) else 'submitted'
-                )
-                ApprovalAuditLog.objects.create(
-                    record_type='agreement',
-                    agreement=agreement,
-                    action=action_choice,
-                    actor=request.user,
-                    status_before=before_snap['status'],
-                    status_after=agreement.status,
-                    reason=f"تعديل بيانات الاتفاقية ({len(diffs)} حقول معدلة)",
-                    changes=diffs,
-                    approval_required=(agreement.status == 'new'),
-                    ip_address=request.META.get('REMOTE_ADDR'),
-                )
-                AuditLogService.log(
-                    action='update',
-                    action_type='AGREEMENT_UPDATED',
-                    module='activities',
-                    actor=request.user,
-                    record_id=agreement.pk,
-                    record_name=f"اتفاقية #{agreement.serial_num}",
-                    description=f"تحديث بيانات الاتفاقية #{agreement.serial_num} ({len(diffs)} حقول)",
-                    previous_values=before_snap,
-                    new_values=after_snap,
-                    status='SUCCESS',
-                    request=request,
-                )
-
-            messages.success(request, f"تم تحديث الاتفاقية #{agreement.serial_num} بنجاح.")
-            return redirect('agreement_detail', pk=agreement.pk)
+            try:
+                agreement = AgreementService.update_agreement(agreement, request.user, form, request.POST, request=request)
+                messages.success(request, f"تم تحديث الاتفاقية #{agreement.serial_num} بنجاح.")
+                return redirect('agreement_detail', pk=agreement.pk)
+            except ValidationError as exc:
+                service_errors = exc.messages if hasattr(exc, 'messages') else [str(exc)]
+                status_code = 400
+        else:
+            status_code = 400
+        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(request.POST, agreement=agreement)
     else:
-        form = AgreementForm(instance=agreement, user=request.user)
+        form = AgreementForm(instance=agreement, user=request.user, field_config=field_config, request=request)
+        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(None, agreement=agreement)
+
     return render(request, 'activities/agreement_form.html', {
         'form': form,
         'agreement': agreement,
         'title': f'تعديل الاتفاقية #{agreement.serial_num}',
-        'selected_contact': agreement.customer,
-    })
+        'field_config': field_config,
+        'ordered_fields': ordered_fields,
+        'selected_contact_items': selected_contact_items,
+        'selected_contact_ids': [x['value'] for x in selected_contact_items],
+        'submitted_product_items': submitted_product_items,
+        'selected_product_picker_items': [{'value': x['product_id'], 'label': x['label']} for x in submitted_product_items],
+        'selected_product_picker_ids': [x['product_id'] for x in submitted_product_items],
+        'service_errors': service_errors,
+    }, status=status_code)
 
 
 @require_permission('activities:agreements/approve')
@@ -877,82 +988,31 @@ def agreement_delete(request, pk):
 @require_permission('activities:agreements/export')
 def agreements_export(request):
     """Export filtered agreements to Excel (.xlsx) with full list-filter parity."""
-    from master_data.filter_utils import (
-        parse_multi_int,
-        parse_multi_str,
-        resolve_scoped_area_brick_filters,
-        build_contact_area_q,
-        build_contact_brick_q,
+    qs = (
+        Agreement.objects
+        .select_related('customer', 'customer__area', 'customer__brick', 'type', 'position', 'created_by')
+        .prefetch_related('related_contacts', 'product_items__product')
+        .all()
+        .order_by('-serial_num')
     )
-    qs = Agreement.objects.select_related('customer', 'customer__area', 'customer__brick', 'type', 'created_by').all().order_by('-serial_num')
     qs = get_scoped_queryset(qs, request.user, 'agreement')
+    qs, _ = _apply_agreements_list_filters(request, qs)
 
-    q = (request.GET.get('search') or request.GET.get('q') or '').strip()
-    if q:
-        qs = filter_by_arabic_search(
-            qs,
-            q,
-            ['title', 'description', 'customer__name', 'customer__code'],
-            raw_fields=['customer__code'],
-            numeric_id_field='serial_num',
-        )
-    selected_types = parse_multi_int(request.GET, 'type')
-    if selected_types:
-        qs = qs.filter(type_id__in=selected_types)
-    status = (request.GET.get('status') or '').strip()
-    if status == 'done':
-        qs = qs.filter(status__in=['done', 'approved'])
-    elif status == 'new':
-        qs = qs.filter(status__in=['new', 'disapproved'])
-    elif status:
-        qs = qs.filter(status=status)
-    selected_customers = parse_multi_int(request.GET, 'customer')
-    if selected_customers:
-        qs = qs.filter(customer_id__in=selected_customers)
-    raw_creators = parse_multi_int(request.GET, 'creator')
-    if raw_creators:
-        visible_users_qs = get_visible_assignees_queryset(request.user, 'activities')
-        auth_ids = list(visible_users_qs.filter(id__in=raw_creators).values_list('id', flat=True))
-        qs = qs.filter(created_by_id__in=auth_ids) if auth_ids else qs.none()
-    amount_min = (request.GET.get('amount_min') or '').strip()
-    amount_max = (request.GET.get('amount_max') or '').strip()
-    if amount_min:
-        try:
-            qs = qs.filter(amount__gte=Decimal(amount_min))
-        except Exception:
-            pass
-    if amount_max:
-        try:
-            qs = qs.filter(amount__lte=Decimal(amount_max))
-        except Exception:
-            pass
-    main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
-        request, 'activities',
-        area_params=('main_area', 'governorate', 'area_id'),
-        brick_params=('brick', 'brick_id', 'area'),
-    )
-    if main_area_ids:
-        qs = qs.filter(build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False))
-    if brick_ids:
-        qs = qs.filter(build_contact_brick_q(brick_ids, prefix='customer', include_addresses=False))
-    selected_account_types = parse_multi_str(request.GET, 'account_type')
-    if selected_account_types:
-        qs = qs.filter(customer__account_type__in=selected_account_types)
-    parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
-    if parsed_from:
-        qs = qs.filter(date__gte=parsed_from)
-    if parsed_to:
-        qs = qs.filter(date__lte=parsed_to)
+    field_config = SettingsService.get_agreement_field_config_map(request=request)
+    pos_hdr = field_config['position'].label_ar if 'position' in field_config else 'موقف الاتفاقية'
+    desc_hdr = field_config['description'].label_ar if 'description' in field_config else 'المدة والتفاصيل'
 
     from master_data.excel_utils import export_to_excel_response
     columns = [
         {'header': '#', 'key': lambda a: f"#{a.serial_num}", 'width': 12, 'align': 'center'},
-        {'header': 'العميل', 'key': lambda a: a.customer.name if a.customer else '', 'width': 28, 'align': 'right'},
-        {'header': 'كود العميل', 'key': lambda a: a.customer.code if a.customer else '', 'width': 16, 'align': 'center'},
+        {'header': 'العملاء المرتبطون', 'key': lambda a: '، '.join(c.name for c in a.all_contacts), 'width': 32, 'align': 'right'},
         {'header': 'العنوان', 'key': 'title', 'width': 28, 'align': 'right'},
         {'header': 'النوع', 'key': lambda a: a.type.name if a.type else '', 'width': 18, 'align': 'center'},
+        {'header': pos_hdr, 'key': lambda a: a.position_display_label or '', 'width': 20, 'align': 'center'},
+        {'header': 'المنتجات والكميات', 'key': lambda a: ' | '.join(f"{it.display_product_name} × {int(it.quantity)}" for it in a.product_items.all()), 'width': 34, 'align': 'right'},
         {'header': 'المبلغ (ج.م)', 'key': lambda a: float(a.amount or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'التاريخ', 'key': lambda a: a.date.strftime('%Y-%m-%d') if a.date else '', 'width': 16, 'align': 'center'},
+        {'header': desc_hdr, 'key': lambda a: a.description or '', 'width': 36, 'align': 'right'},
         {'header': 'المنشئ', 'key': lambda a: a.created_by.get_full_name() or a.created_by.username if a.created_by else '', 'width': 22, 'align': 'right'},
         {'header': 'الحالة', 'key': lambda a: a.status_display_ar, 'width': 16, 'align': 'center'},
     ]

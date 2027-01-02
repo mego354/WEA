@@ -30,7 +30,13 @@ from master_data.pdf_core import (
     create_erp_pdf_doc,
     resolve_footer_user,
 )
-from master_data.pdf_service import generate_account_statement_pdf, generate_order_pdf
+from master_data.pdf_service import (
+    generate_account_statement_pdf,
+    generate_agreement_pdf,
+    generate_order_pdf,
+    generate_payroll_run_pdf,
+    generate_payslip_pdf,
+)
 from purchases.services import PurchaseOrderService, PurchaseReturnOrderService
 from sales.services import CollectionService, SalesOrderService, SalesReturnOrderService
 from treasury.models import Vault
@@ -284,3 +290,80 @@ class UnifiedPDFDesignSystemTests(TestCase):
         self.assertFalse((base / "sales" / "sales_return_order_print.html").exists())
         self.assertFalse((base / "purchases" / "purchase_order_print.html").exists())
         self.assertFalse((base / "purchases" / "purchase_return_order_print.html").exists())
+
+    def test_payroll_payslip_and_agreement_pdfs_embed_truetype_and_follow_unified_theme(self):
+        from activities.models import Agreement, AgreementPositionOption, AgreementProductItem, AgreementType
+        from hr.models import Administration, CompanyBranch, Department, Employee, JobTitle, PayrollEntry, PayrollRun
+
+        today = timezone.localdate()
+        admin_unit = Administration.objects.create(name="الإدارة العامة", code="ADM-UNI")
+        dept = Department.objects.create(name="المالية", code="FIN-UNI", administration=admin_unit)
+        job = JobTitle.objects.create(title="محاسب")
+        branch = CompanyBranch.objects.create(
+            name="فرع القاهرة الموحد", code="BR-UNI", area=self.gov,
+            latitude=Decimal("30.0444"), longitude=Decimal("31.2357"),
+        )
+        emp = Employee.objects.create(
+            employee_code="UNI-EMP-1",
+            full_name="عمر عبد الله",
+            department=dept,
+            job_title=job,
+            assigned_branch=branch,
+            region=self.gov,
+            basic_salary=Decimal("6000.00"),
+            hiring_date=today,
+        )
+        run = PayrollRun.objects.create(
+            run_code="PR-UNI-01",
+            year=today.year,
+            month=today.month,
+            period_start=today.replace(day=1),
+            period_end=today,
+            status="approved",
+            total_gross=Decimal("6000.00"),
+            total_net=Decimal("6000.00"),
+            created_by=self.admin,
+        )
+        entry = PayrollEntry.objects.create(
+            payroll_run=run,
+            employee=emp,
+            branch_snapshot=branch,
+            basic_salary=Decimal("6000.00"),
+            gross_earnings=Decimal("6000.00"),
+            net_salary=Decimal("6000.00"),
+        )
+
+        # 8-9: Payroll Run PDF (detailed + simple) & Payslip PDF
+        for fmt in ("detailed", "simple"):
+            p_bytes, p_name = generate_payroll_run_pdf(
+                run, entries=[entry], fmt=fmt, options={"include_signatures": True}, user=self.admin
+            )
+            self.assertTrue(p_bytes.startswith(b"%PDF-"))
+            self.assertIn(b"/Subtype /TrueType", p_bytes)
+            self.assertTrue(p_name.endswith(".pdf"))
+
+        slip_bytes, slip_name = generate_payslip_pdf(entry, user=self.admin)
+        self.assertTrue(slip_bytes.startswith(b"%PDF-"))
+        self.assertIn(b"/Subtype /TrueType", slip_bytes)
+        self.assertTrue(slip_name.endswith(".pdf"))
+
+        # 10: Agreement PDF
+        ag_type = AgreementType.objects.create(name="اتفاقية موحدة")
+        pos = AgreementPositionOption.objects.first()
+        ag = Agreement.objects.create(
+            title="اتفاقية اختبار موحدة",
+            type=ag_type,
+            position=pos,
+            position_label_snapshot=pos.name if pos else "",
+            amount=Decimal("4500.00"),
+            date=today,
+            customer=self.customer,
+            description="تفاصيل الاتفاقية الموحدة.",
+            created_by=self.admin,
+        )
+        ag.related_contacts.add(self.customer)
+        AgreementProductItem.objects.create(agreement=ag, product=self.prod, quantity=Decimal("10.00"))
+        ag_bytes, ag_name = generate_agreement_pdf(ag, user=self.admin)
+        self.assertTrue(ag_bytes.startswith(b"%PDF-"))
+        self.assertIn(b"/Subtype /TrueType", ag_bytes)
+        self.assertTrue(ag_name.endswith(".pdf"))

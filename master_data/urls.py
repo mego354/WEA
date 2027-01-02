@@ -54,12 +54,18 @@ urlpatterns = [
     path('settings/requests/<int:pk>/edit/', views.request_type_edit, name='request_type_edit'),
     path('settings/requests/<int:pk>/delete/', views.request_type_delete, name='request_type_delete'),
 
-    # Agreement Types
+    # Agreement Settings (Types, Position Options, Configurable Fields)
     path('settings/agreements/', views.agreements_settings_view, name='agreements_settings'),
     path('settings/agreements/export/', views.agreements_types_export, name='agreements_types_export'),
     path('settings/agreements/add/', views.agreement_create, name='agreement_type_create'),
     path('settings/agreements/<int:pk>/edit/', views.agreement_edit, name='agreement_type_edit'),
     path('settings/agreements/<int:pk>/delete/', views.agreement_delete, name='agreement_type_delete'),
+    path('settings/agreements/positions/add/', views.agreement_position_create, name='agreement_position_create'),
+    path('settings/agreements/positions/<int:pk>/edit/', views.agreement_position_edit, name='agreement_position_edit'),
+    path('settings/agreements/positions/<int:pk>/toggle/', views.agreement_position_toggle, name='agreement_position_toggle'),
+    path('settings/agreements/positions/<int:pk>/reorder/', views.agreement_position_reorder, name='agreement_position_reorder'),
+    path('settings/agreements/positions/<int:pk>/delete/', views.agreement_position_delete, name='agreement_position_delete'),
+    path('settings/agreements/fields/save/', views.agreement_fields_save, name='agreement_fields_save'),
 
     # Reusable Global Excel Import Engine (10 Approved First-Wave Entities; Users Strictly Excluded)
     path('excel/import/<str:entity>/', excel_views.excel_import_view, name='excel_import'),

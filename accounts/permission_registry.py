@@ -384,6 +384,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('activities:agreements/delete', 'حذف مسودة اتفاقية', 'delete'),
                     ('activities:agreements/approve', 'اعتماد أو إنهاء الاتفاقية التجارية (Approve / Done)', 'workflow'),
                     ('activities:agreements/export', 'تصدير الاتفاقيات إلى Excel', 'export'),
+                    ('activities:agreements/pdf', 'إصدار وطباعة الاتفاقية PDF', 'export'),
                 ]
             }
         }

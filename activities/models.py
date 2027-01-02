@@ -1,5 +1,7 @@
+from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 from django.conf import settings
 from django.utils import timezone
 
@@ -18,6 +20,74 @@ class AgreementType(models.Model):
         return self.display_name_ar or self.name
 
 
+class AgreementPositionOption(models.Model):
+    """
+    Configurable lookup options for `موقف الاتفاقية` managed via `/settings/agreements/`.
+    Protected against hard deletion when referenced by existing agreements (`on_delete=PROTECT`);
+    soft deactivation (`is_active=False`) preserves historical records cleanly.
+    """
+    code = models.SlugField(max_length=60, unique=True, verbose_name="الكود الداخلي")
+    name = models.CharField(max_length=150, unique=True, verbose_name="موقف الاتفاقية")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="نشط")
+    order = models.PositiveIntegerField(default=0, verbose_name="الترتيب")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
+
+    class Meta:
+        verbose_name = "خيار موقف اتفاقية"
+        verbose_name_plural = "خيارات موقف الاتفاقيات"
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.name
+
+
+class AgreementFieldSetting(models.Model):
+    """
+    Settings-driven configuration for Agreement form/detail/PDF fields (`/settings/agreements/`).
+    Follows the same pattern as `master_data.ContactFieldSetting`.
+    Core structural fields (`title`, `type`, `date`) have `is_core=True` and cannot be disabled.
+    """
+    DEFAULT_DEFINITIONS = [
+        # (field_key, label_ar, help_text, is_enabled, is_required, is_core, order)
+        ('related_contacts', 'العملاء المرتبطون', 'اختر عميلاً واحداً أو أكثر ضمن نطاقك الجغرافي', True, True, False, 10),
+        ('title', 'العنوان', 'عنوان مختصر وواضح للاتفاقية', True, True, True, 20),
+        ('type', 'نوع الاتفاقية', '', True, True, True, 30),
+        ('position', 'موقف الاتفاقية', 'تحديد آلية أو توقيت تنفيذ الاتفاقية', True, True, False, 40),
+        ('amount', 'المبلغ (ج.م)', '', True, True, False, 50),
+        ('date', 'التاريخ', '', True, True, True, 60),
+        ('products', 'المنتجات والكميات', 'اختر المنتجات وحدد الكمية المطلوبة لكل منتج', True, True, False, 70),
+        ('description', 'المدة والتفاصيل', 'اذكر مدة الاتفاقية، الشروط، والتفاصيل الكاملة', True, True, False, 80),
+    ]
+
+    field_key = models.CharField(max_length=50, unique=True, verbose_name="مفتاح الحقل")
+    label_ar = models.CharField(max_length=120, verbose_name="التسمية الظاهرة")
+    help_text = models.CharField(max_length=255, blank=True, default='', verbose_name="نص المساعدة")
+    is_enabled = models.BooleanField(default=True, verbose_name="مفعل")
+    is_required = models.BooleanField(default=True, verbose_name="إلزامي")
+    is_core = models.BooleanField(default=False, verbose_name="حقل أساسي (لا يمكن تعطيله)")
+    order = models.PositiveIntegerField(default=0, verbose_name="الترتيب")
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='agreement_field_settings_updated', verbose_name="آخر تحديث بواسطة"
+    )
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
+
+    class Meta:
+        verbose_name = "إعداد حقل اتفاقية"
+        verbose_name_plural = "إعدادات حقول الاتفاقيات"
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return f"{self.label_ar} ({self.field_key})"
+
+    def clean(self):
+        if self.is_core and not self.is_enabled:
+            raise ValidationError("لا يمكن تعطيل الحقل الأساسي.")
+        if not self.is_enabled:
+            self.is_required = False
+
+
 class Agreement(models.Model):
     STATUS_CHOICES = [
         ('new', 'جديدة'),
@@ -26,11 +96,45 @@ class Agreement(models.Model):
 
     serial_num = models.IntegerField(unique=True, db_index=True, verbose_name="الرقم التعريفي")
     title = models.CharField(max_length=255, verbose_name="العنوان")
-    description = models.TextField(blank=True, default='', verbose_name="الوصف والشروط")
+    description = models.TextField(blank=True, default='', verbose_name="المدة والتفاصيل")
     type = models.ForeignKey(AgreementType, on_delete=models.PROTECT, related_name='agreements', verbose_name="النوع")
-    amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00, verbose_name="المبلغ")
+    position = models.ForeignKey(
+        AgreementPositionOption,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='agreements',
+        verbose_name="موقف الاتفاقية",
+    )
+    position_label_snapshot = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name="لقطة موقف الاتفاقية",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="المبلغ")
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='new', db_index=True, verbose_name="الحالة")
-    customer = models.ForeignKey('contacts.Contact', on_delete=models.CASCADE, related_name='agreements', verbose_name="العميل")
+    customer = models.ForeignKey(
+        'contacts.Contact',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='agreements',
+        verbose_name="العميل الرئيسي",
+    )
+    related_contacts = models.ManyToManyField(
+        'contacts.Contact',
+        blank=True,
+        related_name='linked_agreements',
+        verbose_name="العملاء المرتبطون",
+    )
+    products = models.ManyToManyField(
+        'catalog.Product',
+        through='AgreementProductItem',
+        blank=True,
+        related_name='agreements',
+        verbose_name="المنتجات",
+    )
     date = models.DateField(default=timezone.now, db_index=True, verbose_name="التاريخ")
     
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='agreements_created', verbose_name="المنشئ")
@@ -54,7 +158,44 @@ class Agreement(models.Model):
         if not self.serial_num:
             max_serial = Agreement.objects.aggregate(models.Max('serial_num'))['serial_num__max']
             self.serial_num = (max_serial or 222) + 1
+        if self.position_id and not self.position_label_snapshot:
+            try:
+                self.position_label_snapshot = self.position.name
+            except Exception:
+                pass
         super().save(*args, **kwargs)
+
+    @property
+    def all_contacts(self):
+        """
+        Return ordered list of all linked contacts (using prefetched `related_contacts`
+        when available, falling back to legacy primary `customer`).
+        """
+        if not self.pk:
+            return [self.customer] if self.customer_id else []
+        cache = getattr(self, '_prefetched_objects_cache', None) or {}
+        if 'related_contacts' in cache:
+            rel = list(cache['related_contacts'])
+        else:
+            rel = list(self.related_contacts.select_related('area', 'brick').order_by('name'))
+        if rel:
+            if self.customer_id and all(c.pk != self.customer_id for c in rel):
+                try:
+                    if self.customer:
+                        rel.insert(0, self.customer)
+                except Exception:
+                    pass
+            return rel
+        return [self.customer] if self.customer_id and self.customer else []
+
+    @property
+    def position_display_label(self):
+        if self.position_id:
+            try:
+                return self.position.name
+            except Exception:
+                pass
+        return self.position_label_snapshot or ''
 
     @property
     def status_display_ar(self):
@@ -75,6 +216,75 @@ class Agreement(models.Model):
             'disapproved': 'bg-amber-100 text-amber-800 border-amber-300',
         }
         return mapping.get(self.status, 'bg-gray-100 text-gray-800 border-gray-300')
+
+
+class AgreementProductItem(models.Model):
+    """
+    Through-model linking `Agreement` to multiple `catalog.Product` rows with
+    per-product positive integer quantities (stored as Decimal(12,2)) and
+    historical product snapshots for audit/PDF fidelity.
+    """
+    agreement = models.ForeignKey(
+        Agreement,
+        on_delete=models.CASCADE,
+        related_name='product_items',
+        verbose_name="الاتفاقية",
+    )
+    product = models.ForeignKey(
+        'catalog.Product',
+        on_delete=models.PROTECT,
+        related_name='agreement_items',
+        verbose_name="المنتج",
+    )
+    quantity = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        verbose_name="الكمية",
+    )
+    product_name_snapshot = models.CharField(max_length=255, blank=True, default='', verbose_name="اسم المنتج (لقطة)")
+    product_sku_snapshot = models.CharField(max_length=60, blank=True, default='', verbose_name="كود المنتج (لقطة)")
+    product_unit_snapshot = models.CharField(max_length=30, blank=True, default='', verbose_name="الوحدة (لقطة)")
+    order = models.PositiveIntegerField(default=0, verbose_name="الترتيب")
+
+    class Meta:
+        verbose_name = "صنف اتفاقية"
+        verbose_name_plural = "أصناف الاتفاقيات"
+        ordering = ['order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['agreement', 'product'], name='uniq_agreement_product_item'),
+            models.CheckConstraint(check=Q(quantity__gt=0), name='agreement_item_qty_positive'),
+        ]
+
+    def __str__(self):
+        return f"{self.display_product_name} × {int(self.quantity)}"
+
+    @property
+    def display_product_name(self):
+        if self.product_name_snapshot:
+            return self.product_name_snapshot
+        return self.product.name if self.product_id else ''
+
+    @property
+    def display_product_sku(self):
+        if self.product_sku_snapshot:
+            return self.product_sku_snapshot
+        return self.product.sku_code if self.product_id else ''
+
+    @property
+    def display_product_unit(self):
+        if self.product_unit_snapshot:
+            return self.product_unit_snapshot
+        return self.product.unit if self.product_id else ''
+
+    def save(self, *args, **kwargs):
+        if self.product_id:
+            if not self.product_name_snapshot:
+                self.product_name_snapshot = self.product.name
+            if not self.product_sku_snapshot:
+                self.product_sku_snapshot = self.product.sku_code or ''
+            if not self.product_unit_snapshot:
+                self.product_unit_snapshot = self.product.unit or ''
+        super().save(*args, **kwargs)
 
 
 class VisitTemplate(models.Model):

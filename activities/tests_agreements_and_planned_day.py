@@ -5,7 +5,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import User
-from activities.models import Agreement, AgreementType, PlannedVisitDay, PlannedVisitItem, VisitPlan
+from activities.models import Agreement, AgreementPositionOption, AgreementType, PlannedVisitDay, PlannedVisitItem, VisitPlan
+from catalog.models import Product, ProductCategory
 from contacts.models import Contact
 from master_data.models import Area, LocationSettings
 
@@ -27,6 +28,12 @@ class AgreementsAndPlannedVisitsDayNameTests(TestCase):
             created_by=self.admin,
         )
         self.ag_type = AgreementType.objects.create(name="رعاية مؤتمر")
+        self.ag_pos = AgreementPositionOption.objects.order_by("order", "id").first()
+        self.cat = ProductCategory.objects.create(name="تصنيف اختبار", code="CAT-AG-DAY")
+        self.prod = Product.objects.create(
+            name="منتج اختبار", sku_code="SKU-AG-DAY", category=self.cat,
+            retail_price=Decimal("50.00"), default_purchase_cost=Decimal("25.00"),
+        )
 
     def test_agreements_with_null_creator_renders_list_detail_and_export(self):
         ag = Agreement.objects.create(
@@ -67,9 +74,12 @@ class AgreementsAndPlannedVisitsDayNameTests(TestCase):
             {
                 "customer": self.customer.pk,
                 "type": self.ag_type.pk,
+                "position": self.ag_pos.pk,
                 "title": "اتفاقية اختبار شاملة",
                 "amount": "1500.00",
                 "date": today_str,
+                "product_id[]": [self.prod.pk],
+                "product_qty[]": ["5"],
                 "description": "تفاصيل الاتفاقية",
             },
         )
@@ -85,9 +95,12 @@ class AgreementsAndPlannedVisitsDayNameTests(TestCase):
             {
                 "customer": self.customer.pk,
                 "type": self.ag_type.pk,
+                "position": self.ag_pos.pk,
                 "title": "اتفاقية اختبار معدلة",
                 "amount": "1800.00",
                 "date": today_str,
+                "product_id[]": [self.prod.pk],
+                "product_qty[]": ["8"],
                 "description": "تفاصيل محدثة",
             },
         )

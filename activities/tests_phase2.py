@@ -1128,13 +1128,25 @@ class Phase3VisitsAgreementsAndNavTests(TestCase):
                 self.assertEqual(self.client.post(reverse('agreement_delete', args=[agr_new.id])).status_code, 403)
 
                 # Creator edits 'new' agreement successfully -> writes AGREEMENT_UPDATED audit log
+                from activities.models import AgreementPositionOption
+                from catalog.models import Product, ProductCategory
+
+                pos = AgreementPositionOption.objects.filter(is_active=True).first()
+                cat, _ = ProductCategory.objects.get_or_create(name='أصناف اختبار مرحلة2')
+                prod, _ = Product.objects.get_or_create(
+                    sku_code='AG-P2-SKU-1',
+                    defaults={'name': 'صنف اختبار مرحلة 2', 'category': cat, 'retail_price': Decimal('30.00'), 'is_active': True},
+                )
                 self.client.force_login(self.rep_cairo)
                 res_edit = self.client.post(reverse('agreement_edit', args=[agr_new.id]), {
-                    'customer': self.contact_nasr.id,
+                    'related_contacts': [self.contact_nasr.id],
                     'type': self.agr_type.id,
+                    'position': pos.id,
                     'title': 'اتفاقية محدثة',
                     'amount': '600.00',
                     'date': today.strftime('%Y-%m-%d'),
+                    'product_id[]': [prod.id],
+                    'product_qty[]': ['5'],
                     'description': 'تم التحديث',
                 })
                 self.assertEqual(res_edit.status_code, 302)

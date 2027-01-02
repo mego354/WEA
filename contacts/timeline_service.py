@@ -288,7 +288,9 @@ def build_contact_timeline(
     # 3. Agreements (activities:agreements/list; link requires activities:agreements/view)
     if _want({'agreement'}) and has_perm_or_admin(user, 'activities:agreements/list'):
         ag_qs = get_scoped_queryset(
-            Agreement.objects.filter(customer=contact).select_related('type', 'created_by'),
+            Agreement.objects.filter(Q(customer=contact) | Q(related_contacts=contact))
+            .select_related('type', 'position', 'created_by')
+            .distinct(),
             user,
             'agreement',
         ).order_by('-date', '-created_at')

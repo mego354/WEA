@@ -392,8 +392,8 @@
 <body class="bg-slate-50 min-h-screen flex text-slate-800 antialiased selection:bg-brand-500 selection:text-white">
 
     <!-- Centralized Global Viewport Loading Overlay & Top Progress Bar (Non-blocking on initial paint) -->
-    <div id="global-top-progress" class="loading"></div>
-    <div id="global-page-loader" role="status" aria-live="polite" aria-busy="false">
+    <div id="global-top-progress" class="loading print:hidden"></div>
+    <div id="global-page-loader" class="print:hidden" role="status" aria-live="polite" aria-busy="false">
         <div class="erp-loader-card">
             <div class="erp-loader-ring" aria-hidden="true"></div>
             <p id="global-loader-text" class="erp-loader-label">جاري التحميل...</p>
@@ -420,10 +420,10 @@
     </script>
 
     <!-- SIDEBAR BACKDROP OVERLAY -->
-    <div id="sidebar-overlay" onclick="toggleSidebar()" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden transition-opacity duration-300 lg:hidden"></div>
+    <div id="sidebar-overlay" onclick="toggleSidebar()" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden transition-opacity duration-300 lg:hidden print:hidden"></div>
 
     <!-- SIDEBAR -->
-    <aside id="sidebar" class="w-72 bg-white border-l border-slate-200 h-full h-[100dvh] max-h-screen flex flex-col fixed inset-y-0 right-0 z-50 transition-transform duration-300 ease-in-out translate-x-full lg:translate-x-0 shadow-2xl lg:shadow-none">
+    <aside id="sidebar" class="w-72 bg-white border-l border-slate-200 h-full h-[100dvh] max-h-screen flex flex-col fixed inset-y-0 right-0 z-50 transition-transform duration-300 ease-in-out translate-x-full lg:translate-x-0 shadow-2xl lg:shadow-none print:hidden">
         <!-- Logo Header -->
         <div class="h-16 flex items-center justify-between px-4 sm:px-5 border-b border-slate-100 bg-white gap-2">
             <a href="{% url 'home' %}" class="flex items-center gap-3 min-w-0 flex-1">
@@ -914,9 +914,9 @@
     </aside>
 
     <!-- MAIN WRAPPER -->
-    <div class="flex-1 flex flex-col min-w-0 mr-0 lg:mr-72 transition-all duration-300">
+    <div class="flex-1 flex flex-col min-w-0 mr-0 lg:mr-72 print:mr-0 transition-all duration-300">
         <!-- TOPBAR -->
-        <header class="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+        <header class="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30 print:hidden">
             <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                 <button id="mobileMenuToggle" onclick="toggleSidebar()" class="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 transition-colors shrink-0" aria-label="فتح القائمة">
                     <span class="material-symbols-outlined text-2xl">menu</span>
@@ -956,7 +956,7 @@
 
         <!-- FLASH MESSAGES -->
         {% if messages %}
-        <div class="px-3 sm:px-6 pt-3 sm:pt-4 space-y-2">
+        <div class="px-3 sm:px-6 pt-3 sm:pt-4 space-y-2 print:hidden">
             {% for message in messages %}
             <div class="p-3.5 sm:p-4 rounded-xl flex items-center gap-3 text-xs sm:text-sm font-medium {% if message.tags == 'error' %}bg-red-50 text-red-800 border border-red-200{% elif message.tags == 'success' %}bg-emerald-50 text-emerald-800 border border-emerald-200{% else %}bg-blue-50 text-blue-800 border border-blue-200{% endif %}">
                 <span class="material-symbols-outlined text-lg sm:text-xl shrink-0">{% if message.tags == 'error' %}error{% elif message.tags == 'success' %}check_circle{% else %}info{% endif %}</span>
@@ -967,13 +967,13 @@
         {% endif %}
 
         <!-- PAGE CONTENT -->
-        <main class="flex-1 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-6 max-w-full min-w-0">
+        <main class="flex-1 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-6 print:p-0 print:pb-0 max-w-full min-w-0">
             {% block content %}{% endblock %}
         </main>
     </div>
 
     <!-- MOBILE BOTTOM NAVIGATION BAR (<1024px) — Aligned with UI_UX_GUIDE.md -->
-    <nav class="lg:hidden fixed bottom-0 inset-x-0 w-full max-w-full overflow-hidden bg-white/95 backdrop-blur-md border-t border-slate-200 z-30 h-16 px-1 sm:px-2 flex items-center justify-around shadow-lg">
+    <nav class="lg:hidden fixed bottom-0 inset-x-0 w-full max-w-full overflow-hidden bg-white/95 backdrop-blur-md border-t border-slate-200 z-30 h-16 px-1 sm:px-2 flex items-center justify-around shadow-lg print:hidden">
         <!-- Home -->
         <a href="{% url 'home' %}" class="flex flex-col items-center justify-center flex-1 py-1 min-h-[44px] transition-colors {% if active_nav.item == 'home' %}text-brand-600 font-bold{% else %}text-slate-500 hover:text-slate-900{% endif %}">
             <span class="material-symbols-outlined text-2xl {% if active_nav.item == 'home' %}material-symbols-fill{% endif %}">home</span>

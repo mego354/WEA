@@ -1,41 +1,74 @@
 {% extends 'layouts/base.html' %}
 
-{% block title %}أنواع الاتفاقيات{% endblock %}
+{% block title %}إعدادات الاتفاقيات{% endblock %}
 
 
 {% block content %}
-<div class="max-w-4xl mx-auto space-y-4">
+<div class="max-w-5xl mx-auto space-y-4">
     {% include 'components/settings_hub_tabs.html' with hub='field' active_tab='agreements' %}
 
     <!-- Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1">
         <div class="flex items-center gap-2.5">
             <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-xl">handshake</span>
             </div>
-            <h1 class="text-xl sm:text-2xl font-black text-slate-900">أنواع الاتفاقيات</h1>
+            <div>
+                <h1 class="text-xl sm:text-2xl font-black text-slate-900">إعدادات الاتفاقيات</h1>
+                <p class="text-xs text-slate-500">إدارة أنواع الاتفاقيات، خيارات موقف الاتفاقية، والتحكم في حقول النماذج وإلزاميتها</p>
+            </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-            {% url 'agreements_types_export' as agreements_export_url %}
-            {% include 'components/excel_toolbar_actions.html' with export_url=agreements_export_url %}
-            <button type="button" onclick="openNewAgreementModal()"
-                    class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs shadow-brand-500/20 transition-colors inline-flex items-center gap-1.5 min-h-[40px]">
-                <span class="material-symbols-outlined text-base">add</span>
-                <span>أضف نوع جديد</span>
-            </button>
+            {% if active_tab == 'types' %}
+                {% url 'agreements_types_export' as agreements_export_url %}
+                {% include 'components/excel_toolbar_actions.html' with export_url=agreements_export_url %}
+                <button type="button" onclick="openNewAgreementModal()"
+                        class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">add</span>
+                    <span>أضف نوع جديد</span>
+                </button>
+            {% elif active_tab == 'positions' %}
+                <button type="button" onclick="openNewPositionModal()"
+                        class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">add</span>
+                    <span>إضافة خيار موقف</span>
+                </button>
+            {% endif %}
         </div>
     </div>
 
-    <!-- Agreement Types List (RTL: Content Right, Actions Left) -->
-    <div class="space-y-3 max-w-2xl mx-auto pt-1">
-        {% for a in agreements %}
-        <div class="p-4 rounded-2xl flex items-center justify-between gap-3 shadow-2xs hover:shadow-xs transition-all border border-teal-200/60 bg-teal-50/50">
-            <!-- Right (RTL Start): Agreement Type Name -->
-            <div class="text-right min-w-0">
-                <span class="text-sm font-bold text-slate-900">{{ a.name }}</span>
-            </div>
+    <!-- 3 Internal Settings Tabs -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+        <div class="flex items-center gap-1 min-w-max">
+            <a href="{% url 'agreements_settings' %}?tab=types"
+               class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_tab == 'types' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+                <span class="material-symbols-outlined text-base">category</span>
+                <span>أنواع الاتفاقيات</span>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono {% if active_tab == 'types' %}bg-white/20 text-white{% else %}bg-slate-100 text-slate-600{% endif %}">{{ agreements|length }}</span>
+            </a>
+            <a href="{% url 'agreements_settings' %}?tab=positions"
+               class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_tab == 'positions' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+                <span class="material-symbols-outlined text-base">rule</span>
+                <span>خيارات موقف الاتفاقية</span>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono {% if active_tab == 'positions' %}bg-white/20 text-white{% else %}bg-slate-100 text-slate-600{% endif %}">{{ positions|length }}</span>
+            </a>
+            <a href="{% url 'agreements_settings' %}?tab=fields"
+               class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_tab == 'fields' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+                <span class="material-symbols-outlined text-base">tune</span>
+                <span>إعدادات حقول الاتفاقية</span>
+            </a>
+        </div>
+    </div>
 
-            <!-- Left (RTL End): Actions -->
+    {% if active_tab == 'types' %}
+    <!-- TAB 1: AGREEMENT TYPES -->
+    <div class="space-y-2.5 max-w-3xl">
+        {% for a in agreements %}
+        <div class="p-4 rounded-2xl flex items-center justify-between gap-3 shadow-2xs hover:shadow-xs transition-all border border-teal-200/60 bg-teal-50/40">
+            <div class="text-right min-w-0">
+                <span class="text-sm font-bold text-slate-900 block">{{ a.name }}</span>
+                <span class="text-[11px] text-slate-500">مرتبط بعدد <strong class="font-mono">{{ a.usage_count }}</strong> اتفاقية</span>
+            </div>
             <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button" onclick="openEditAgreementModal('{% url 'agreement_type_edit' a.id %}', '{{ a.name|escapejs }}')"
                         class="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-white transition-colors min-w-[36px] min-h-[36px] inline-flex items-center justify-center" title="تعديل">
@@ -55,6 +88,131 @@
         {% endfor %}
     </div>
 
+    {% elif active_tab == 'positions' %}
+    <!-- TAB 2: POSITION OPTIONS (موقف الاتفاقية) -->
+    <div class="space-y-2.5 max-w-3xl">
+        {% for opt in positions %}
+        <div class="p-4 rounded-2xl flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shadow-2xs transition-all border {% if opt.is_active %}border-slate-200 bg-white{% else %}border-slate-200 bg-slate-50 opacity-75{% endif %}">
+            <div class="text-right min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-sm font-bold text-slate-900">{{ opt.name }}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if opt.is_active %}bg-emerald-50 text-emerald-700 border border-emerald-200{% else %}bg-slate-200 text-slate-600{% endif %}">
+                        {% if opt.is_active %}نشط{% else %}معطل{% endif %}
+                    </span>
+                </div>
+                <span class="text-[11px] text-slate-500 font-mono" dir="ltr">{{ opt.code }}</span>
+                <span class="text-[11px] text-slate-400 mx-1">&bull;</span>
+                <span class="text-[11px] text-slate-500">اتفاقيات مرتبطة: <strong class="font-mono">{{ opt.usage_count }}</strong></span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+                <form method="POST" action="{% url 'agreement_position_reorder' opt.id %}" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="direction" value="up">
+                    <button type="submit" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 min-w-[34px] min-h-[34px]" title="تحريك لأعلى" {% if forloop.first %}disabled{% endif %}>
+                        <span class="material-symbols-outlined text-base">arrow_upward</span>
+                    </button>
+                </form>
+                <form method="POST" action="{% url 'agreement_position_reorder' opt.id %}" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="direction" value="down">
+                    <button type="submit" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 min-w-[34px] min-h-[34px]" title="تحريك لأسفل" {% if forloop.last %}disabled{% endif %}>
+                        <span class="material-symbols-outlined text-base">arrow_downward</span>
+                    </button>
+                </form>
+                <button type="button" onclick="openEditPositionModal('{% url 'agreement_position_edit' opt.id %}', '{{ opt.name|escapejs }}', '{{ opt.order }}')"
+                        class="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-teal-50 min-w-[34px] min-h-[34px]" title="تعديل">
+                    <span class="material-symbols-outlined text-lg">edit</span>
+                </button>
+                <form method="POST" action="{% url 'agreement_position_toggle' opt.id %}" class="inline">
+                    {% csrf_token %}
+                    <button type="submit" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border {% if opt.is_active %}border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100{% else %}border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100{% endif %}">
+                        {% if opt.is_active %}تعطيل{% else %}تفعيل{% endif %}
+                    </button>
+                </form>
+                {% if opt.usage_count == 0 %}
+                <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'agreement_position_delete' opt.id %}', title: 'حذف خيار موقف الاتفاقية', itemName: '{{ opt.name|escapejs }}', message: 'سيتم حذف خيار موقف الاتفاقية ({{ opt.name|escapejs }}) نهائياً.' })"
+                        class="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 min-w-[34px] min-h-[34px]" title="حذف">
+                    <span class="material-symbols-outlined text-lg">delete</span>
+                </button>
+                {% endif %}
+            </div>
+        </div>
+        {% empty %}
+        <div class="p-10 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
+            <p class="text-xs font-semibold text-slate-600">لا توجد خيارات مسجلة لموقف الاتفاقية</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    {% elif active_tab == 'fields' %}
+    <!-- TAB 3: CONFIGURABLE AGREEMENT FIELDS -->
+    <form method="POST" action="{% url 'agreement_fields_save' %}" class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        {% csrf_token %}
+        <div class="p-4 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-bold text-slate-700">تعطيل أي حقل يخفيه من نماذج الإضافة والتعديل دون حذف البيانات التاريخية المحفوظة مسبقاً.</span>
+            <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white font-bold rounded-xl shadow-xs transition-colors min-h-[38px]">
+                حفظ إعدادات الحقول
+            </button>
+        </div>
+
+        <div class="divide-y divide-slate-100">
+            {% for fs in field_settings %}
+            <div class="p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center text-xs">
+                <div class="md:col-span-3 space-y-0.5">
+                    <div class="flex items-center gap-1.5">
+                        <span class="font-mono text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">{{ fs.field_key }}</span>
+                        {% if fs.is_core %}
+                        <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">أساسي</span>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="md:col-span-3">
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">التسمية الظاهرة</label>
+                    <input type="text" name="label_{{ fs.field_key }}" value="{{ fs.label_ar }}" required
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                </div>
+                <div class="md:col-span-3">
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">نص المساعدة (اختياري)</label>
+                    <input type="text" name="help_{{ fs.field_key }}" value="{{ fs.help_text }}" placeholder="وصف مختصر..."
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                </div>
+                <div class="md:col-span-1">
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">الترتيب</label>
+                    <input type="number" min="0" name="order_{{ fs.field_key }}" value="{{ fs.order }}" dir="ltr"
+                           class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-center">
+                </div>
+                <div class="md:col-span-2 flex items-center gap-4 pt-2 md:pt-4">
+                    {% if fs.is_core %}
+                    <span class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400" title="الحقول الأساسية مفعلة وإلزامية دائماً">
+                        <span class="material-symbols-outlined text-sm">lock</span>
+                        <span>مفعل وإلزامي</span>
+                    </span>
+                    {% else %}
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" name="enabled_{{ fs.field_key }}" value="1" {% if fs.is_enabled %}checked{% endif %}
+                               onchange="syncFieldRequiredCheckbox('{{ fs.field_key }}', this.checked)"
+                               class="rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                        <span class="font-bold text-slate-700">مفعل</span>
+                    </label>
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" id="req_{{ fs.field_key }}" name="required_{{ fs.field_key }}" value="1" {% if fs.is_required %}checked{% endif %} {% if not fs.is_enabled %}disabled{% endif %}
+                               class="rounded border-slate-300 text-rose-600 focus:ring-rose-500">
+                        <span class="font-bold text-slate-700">إلزامي</span>
+                    </label>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="p-4 border-t border-slate-100 bg-slate-50/50 flex justify-end">
+            <button type="submit" class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">
+                حفظ إعدادات الحقول
+            </button>
+        </div>
+    </form>
+    {% endif %}
+
 </div>
 
 <!-- MODAL: ADD / EDIT AGREEMENT TYPE -->
@@ -66,7 +224,6 @@
                 <span class="material-symbols-outlined text-xl">close</span>
             </button>
         </div>
-
         <form method="POST" action="{% url 'agreement_type_create' %}" id="agreementForm" class="space-y-4">
             {% csrf_token %}
             <div>
@@ -74,7 +231,6 @@
                 <input type="text" name="name" id="agreementNameInput" required placeholder="مثال: رعاية، مؤتمر علمي، خصم كميات"
                        class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
             </div>
-
             <div class="pt-4 flex items-center justify-end gap-2 border-t border-slate-100">
                 <button type="button" onclick="closeAgreementModal()" class="px-4 py-2 text-slate-600 hover:text-slate-800 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
                 <button type="submit" class="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ</button>
@@ -83,27 +239,79 @@
     </div>
 </div>
 
+<!-- MODAL: ADD / EDIT POSITION OPTION -->
+<div id="positionModal" onclick="if (event.target === this) closePositionModal()" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-[60] hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-100 max-h-[90dvh] overflow-y-auto">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+            <h2 id="positionModalTitle" class="text-base font-bold text-slate-900">إضافة خيار موقف اتفاقية</h2>
+            <button type="button" onclick="closePositionModal()" class="text-slate-400 hover:text-slate-600 rounded-lg p-1 hover:bg-slate-100" aria-label="إغلاق">
+                <span class="material-symbols-outlined text-xl">close</span>
+            </button>
+        </div>
+        <form method="POST" action="{% url 'agreement_position_create' %}" id="positionForm" class="space-y-4">
+            {% csrf_token %}
+            <div>
+                <label for="positionNameInput" class="block text-xs font-bold text-slate-700 mb-1.5 text-right">اسم الخيار <span class="text-rose-500">*</span></label>
+                <input type="text" name="name" id="positionNameInput" required placeholder="مثال: In advance / After 50% ROI"
+                       class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+            </div>
+            <div>
+                <label for="positionOrderInput" class="block text-xs font-bold text-slate-700 mb-1.5 text-right">الترتيب</label>
+                <input type="number" min="0" name="order" id="positionOrderInput" dir="ltr" placeholder="10"
+                       class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+            </div>
+            <div class="pt-4 flex items-center justify-end gap-2 border-t border-slate-100">
+                <button type="button" onclick="closePositionModal()" class="px-4 py-2 text-slate-600 hover:text-slate-800 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
+                <button type="submit" class="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
-    function openNewAgreementModal() {
-        document.getElementById('agreementModalTitle').textContent = "إضافة نوع اتفاقية جديد";
-        document.getElementById('agreementForm').action = "{% url 'agreement_type_create' %}";
-        document.getElementById('agreementNameInput').value = "";
-        document.getElementById('agreementModal').classList.remove('hidden');
+function openNewAgreementModal() {
+    document.getElementById('agreementModalTitle').textContent = "إضافة نوع اتفاقية جديد";
+    document.getElementById('agreementForm').action = "{% url 'agreement_type_create' %}";
+    document.getElementById('agreementNameInput').value = "";
+    document.getElementById('agreementModal').classList.remove('hidden');
+}
+function openEditAgreementModal(editUrl, name) {
+    document.getElementById('agreementModalTitle').textContent = "تعديل نوع الاتفاقية: " + name;
+    document.getElementById('agreementForm').action = editUrl;
+    document.getElementById('agreementNameInput').value = name;
+    document.getElementById('agreementModal').classList.remove('hidden');
+}
+function closeAgreementModal() {
+    document.getElementById('agreementModal').classList.add('hidden');
+}
+function openNewPositionModal() {
+    document.getElementById('positionModalTitle').textContent = "إضافة خيار موقف اتفاقية";
+    document.getElementById('positionForm').action = "{% url 'agreement_position_create' %}";
+    document.getElementById('positionNameInput').value = "";
+    document.getElementById('positionOrderInput').value = "";
+    document.getElementById('positionModal').classList.remove('hidden');
+}
+function openEditPositionModal(editUrl, name, orderVal) {
+    document.getElementById('positionModalTitle').textContent = "تعديل خيار موقف الاتفاقية";
+    document.getElementById('positionForm').action = editUrl;
+    document.getElementById('positionNameInput').value = name;
+    document.getElementById('positionOrderInput').value = orderVal || "";
+    document.getElementById('positionModal').classList.remove('hidden');
+}
+function closePositionModal() {
+    document.getElementById('positionModal').classList.add('hidden');
+}
+function syncFieldRequiredCheckbox(key, isEnabled) {
+    const reqCb = document.getElementById('req_' + key);
+    if (!reqCb) return;
+    reqCb.disabled = !isEnabled;
+    if (!isEnabled) reqCb.checked = false;
+}
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') {
+        closeAgreementModal();
+        closePositionModal();
     }
-
-    function openEditAgreementModal(editUrl, name) {
-        document.getElementById('agreementModalTitle').textContent = "تعديل نوع الاتفاقية: " + name;
-        document.getElementById('agreementForm').action = editUrl;
-        document.getElementById('agreementNameInput').value = name;
-        document.getElementById('agreementModal').classList.remove('hidden');
-    }
-
-    function closeAgreementModal() {
-        document.getElementById('agreementModal').classList.add('hidden');
-    }
-
-    document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') closeAgreementModal();
-    });
+});
 </script>
 {% endblock %}

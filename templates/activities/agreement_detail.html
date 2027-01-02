@@ -9,16 +9,21 @@
 
     <!-- Top Navigation & Action Header -->
     <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
-        <div class="flex items-center gap-3">
-            <a href="{% url 'agreements_list' %}" class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors">
+        <div class="flex items-center gap-3 min-w-0">
+            <a href="{% url 'agreements_list' %}" class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors shrink-0">
                 <span class="material-symbols-outlined text-lg">arrow_forward</span>
             </a>
-            <div>
-                <div class="flex items-center gap-2.5">
-                    <h1 class="text-2xl font-black text-slate-900 tracking-tight">اتفاقية #{{ agreement.serial_num }}</h1>
+            <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">اتفاقية #{{ agreement.serial_num }}</h1>
                     <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border {{ agreement.status_badge_class }}">
                         {{ agreement.status_display_ar }}
                     </span>
+                    {% if agreement.position_display_label %}
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-50 text-[#178c8c] border border-teal-200">
+                        {{ agreement.position_display_label }}
+                    </span>
+                    {% endif %}
                     {% if agreement.waiting_for_reapproval %}
                     <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
                         <span class="material-symbols-outlined text-xs">pending_actions</span>
@@ -26,17 +31,26 @@
                     </span>
                     {% endif %}
                 </div>
-                <p class="text-xs text-slate-500 font-medium mt-0.5">{{ agreement.title }}</p>
+                <p class="text-xs text-slate-500 font-medium mt-0.5 break-words">{{ agreement.title }}</p>
             </div>
         </div>
 
-        <!-- Action Buttons (Strictly POST Forms) -->
+        <!-- Action Buttons -->
         <div class="flex flex-wrap items-center gap-2">
+            {% if can_pdf %}
+            <button type="button"
+                    onclick="openAgreementPdfModal('{% url 'agreement_pdf' agreement.pk %}', 'اتفاقية #{{ agreement.serial_num }}')"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-lg shadow-sm transition-colors min-h-[38px]">
+                <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+                <span>طباعة / PDF</span>
+            </button>
+            {% endif %}
+
             {% if can_approve_this %}
                 {% if agreement.status == 'new' or agreement.status == 'disapproved' %}
                 <form method="POST" action="{% url 'agreement_action' agreement.pk 'done' %}" class="inline">
                     {% csrf_token %}
-                    <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors">
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors min-h-[38px]">
                         <span class="material-symbols-outlined text-base">task_alt</span>
                         <span>إنجاز الاتفاقية</span>
                     </button>
@@ -44,7 +58,7 @@
                 {% elif agreement.status == 'done' or agreement.status == 'approved' %}
                 <form method="POST" action="{% url 'agreement_action' agreement.pk 'reopen' %}" class="inline">
                     {% csrf_token %}
-                    <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors">
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors min-h-[38px]">
                         <span class="material-symbols-outlined text-base">refresh</span>
                         <span>إعادة فتح</span>
                     </button>
@@ -53,14 +67,14 @@
             {% endif %}
 
             {% if can_edit %}
-            <a href="{% url 'agreement_edit' agreement.pk %}" class="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-lg shadow-sm transition-colors">
+            <a href="{% url 'agreement_edit' agreement.pk %}" class="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-lg shadow-sm transition-colors min-h-[38px]">
                 <span class="material-symbols-outlined text-base">edit</span>
                 <span>تعديل</span>
             </a>
             {% endif %}
 
             {% if can_delete %}
-            <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'agreement_delete' agreement.pk %}', title: 'حذف الاتفاقية', itemName: '#{{ agreement.serial_num }} ({{ agreement.title|escapejs }})' })" class="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg border border-rose-200 transition-colors">
+            <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'agreement_delete' agreement.pk %}', title: 'حذف الاتفاقية', itemName: '#{{ agreement.serial_num }} ({{ agreement.title|escapejs }})' })" class="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg border border-rose-200 transition-colors min-h-[38px]">
                 <span class="material-symbols-outlined text-base">delete</span>
                 <span>حذف</span>
             </button>
@@ -72,9 +86,9 @@
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
 
         <!-- Main Info (2 cols) -->
-        <div class="md:col-span-2 space-y-6">
-            <!-- Customer & Terms Card -->
-            <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
+        <div class="md:col-span-2 space-y-5">
+            <!-- Core Info Card -->
+            <div class="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-xs space-y-5">
                 <h2 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
                     <span class="material-symbols-outlined text-[#27bebe]">description</span>
                     <span>تفاصيل الاتفاقية</span>
@@ -82,41 +96,130 @@
 
                 <div class="grid grid-cols-2 gap-4 text-xs">
                     <div>
-                        <span class="text-slate-400 block mb-1">العميل</span>
-                        <div class="font-bold text-slate-800 text-sm flex items-center gap-1.5">
-                            <span class="material-symbols-outlined text-slate-400 text-base">person</span>
-                            {{ agreement.customer.name }}
-                        </div>
-                        {% if agreement.customer.code %}
-                        <span class="text-[10px] text-slate-500 font-mono">كود: {{ agreement.customer.code }}</span>
-                        {% endif %}
-                    </div>
-                    <div>
-                        <span class="text-slate-400 block mb-1">المبلغ المالي</span>
-                        <div class="font-black text-slate-900 text-base font-mono text-[#27bebe]">
-                            {{ agreement.amount|intcomma }} ج.م
-                        </div>
-                    </div>
-                    <div>
-                        <span class="text-slate-400 block mb-1">نوع الاتفاقية</span>
+                        <span class="text-slate-400 block mb-1">{{ field_config.type.label_ar|default:"نوع الاتفاقية" }}</span>
                         <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-800 font-semibold inline-block">
                             {% if agreement.type %}{{ agreement.type.name }}{% else %}—{% endif %}
                         </span>
                     </div>
+                    {% if field_config.position.is_enabled or agreement.position_display_label %}
                     <div>
-                        <span class="text-slate-400 block mb-1">تاريخ الاتفاقية</span>
-                        <div class="font-bold text-slate-800 font-mono">
-                            {{ agreement.date|date:"d/m/Y" }}
+                        <span class="text-slate-400 block mb-1">{{ field_config.position.label_ar|default:"موقف الاتفاقية" }}</span>
+                        <span class="px-2.5 py-1 rounded-md bg-teal-50 text-[#178c8c] border border-teal-200/70 font-bold inline-block">
+                            {{ agreement.position_display_label|default:"—" }}
+                        </span>
+                    </div>
+                    {% endif %}
+                    {% if field_config.amount.is_enabled or agreement.amount %}
+                    <div>
+                        <span class="text-slate-400 block mb-1">{{ field_config.amount.label_ar|default:"المبلغ المالي" }}</span>
+                        <div class="font-black text-base font-mono text-[#27bebe]" dir="ltr">
+                            {{ agreement.amount|intcomma }} ج.م
+                        </div>
+                    </div>
+                    {% endif %}
+                    <div>
+                        <span class="text-slate-400 block mb-1">{{ field_config.date.label_ar|default:"التاريخ" }}</span>
+                        <div class="font-bold text-slate-800 font-mono" dir="ltr">
+                            {{ agreement.date|date:"Y-m-d" }}
                         </div>
                     </div>
                 </div>
 
-                <div class="pt-4 border-t border-slate-100">
-                    <span class="text-slate-400 text-xs block mb-2">الوصف والشروط</span>
-                    <div class="p-4 bg-slate-50 rounded-xl text-xs text-slate-700 leading-relaxed font-medium whitespace-pre-wrap">
-                        {% if agreement.description %}{{ agreement.description|linebreaksbr }}{% else %}لا يوجد وصف مسجل لهذه الاتفاقية.{% endif %}
+                <!-- Related Clients (with Q6 privacy safeguard for out-of-scope co-clients) -->
+                {% if field_config.related_contacts.is_enabled or contact_rows %}
+                <div class="pt-4 border-t border-slate-100 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-base text-[#27bebe]">groups</span>
+                            <span>{{ field_config.related_contacts.label_ar|default:"العملاء المرتبطون" }}</span>
+                        </span>
+                        <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono font-bold">{{ contact_rows|length }}</span>
                     </div>
+                    {% if contact_rows %}
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {% for cr in contact_rows %}
+                        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-0.5">
+                            <div class="flex items-center justify-between gap-2">
+                                {% if cr.in_scope %}
+                                <a href="{% url 'contact_detail' cr.id %}" class="font-bold text-slate-900 hover:text-[#27bebe] truncate">{{ cr.name }}</a>
+                                {% else %}
+                                <span class="font-bold text-slate-900 truncate">{{ cr.name }}</span>
+                                {% endif %}
+                                <span class="font-mono text-[10px] text-slate-500 shrink-0">{{ cr.code }}</span>
+                            </div>
+                            {% if cr.in_scope %}
+                                {% if cr.account_type or cr.area_brick %}
+                                <div class="text-[11px] text-slate-500">
+                                    {{ cr.account_type }}{% if cr.account_type and cr.area_brick %} &bull; {% endif %}{{ cr.area_brick }}
+                                </div>
+                                {% endif %}
+                                {% if cr.mobile %}
+                                <div class="text-[11px] text-slate-500 font-mono" dir="ltr">{{ cr.mobile }}</div>
+                                {% endif %}
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p class="text-xs text-slate-400">لا يوجد عملاء مرتبطون.</p>
+                    {% endif %}
                 </div>
+                {% endif %}
+
+                <!-- Selected Products & Quantities -->
+                {% if field_config.products.is_enabled or product_items %}
+                <div class="pt-4 border-t border-slate-100 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-base text-[#27bebe]">inventory_2</span>
+                            <span>{{ field_config.products.label_ar|default:"المنتجات والكميات" }}</span>
+                        </span>
+                        <span class="px-2 py-0.5 rounded-full bg-teal-50 text-[#178c8c] text-[11px] font-mono font-bold">{{ product_items|length }} صنف</span>
+                    </div>
+                    {% if product_items %}
+                    <div class="overflow-x-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-right text-xs">
+                            <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+                                <tr>
+                                    <th class="py-2.5 px-3 w-10 text-center">#</th>
+                                    <th class="py-2.5 px-3">الكود (SKU)</th>
+                                    <th class="py-2.5 px-3">اسم المنتج</th>
+                                    <th class="py-2.5 px-3 text-center">الوحدة</th>
+                                    <th class="py-2.5 px-3 text-center">الكمية</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                {% for it in product_items %}
+                                <tr>
+                                    <td class="py-2.5 px-3 text-center font-mono text-slate-400">{{ forloop.counter }}</td>
+                                    <td class="py-2.5 px-3 font-mono font-bold text-[#178c8c]">{{ it.display_product_sku|default:"—" }}</td>
+                                    <td class="py-2.5 px-3 font-bold text-slate-900">{{ it.display_product_name }}</td>
+                                    <td class="py-2.5 px-3 text-center text-slate-500">{{ it.display_product_unit|default:"—" }}</td>
+                                    <td class="py-2.5 px-3 text-center font-mono font-black text-slate-900" dir="ltr">{{ it.quantity|floatformat:0 }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                            <tfoot class="bg-teal-50/60 border-t border-teal-200 font-bold text-slate-900">
+                                <tr>
+                                    <td colspan="4" class="py-2.5 px-3 text-right">إجمالي الكميات</td>
+                                    <td class="py-2.5 px-3 text-center font-mono text-[#178c8c]" dir="ltr">{{ total_product_qty|floatformat:0 }}</td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                    {% else %}
+                    <p class="text-xs text-slate-400">لا توجد منتجات محددة لهذه الاتفاقية.</p>
+                    {% endif %}
+                </div>
+                {% endif %}
+
+                <!-- Duration and Details (Agreement.description) -->
+                {% if field_config.description.is_enabled or agreement.description %}
+                <div class="pt-4 border-t border-slate-100">
+                    <span class="text-slate-600 font-bold text-xs block mb-2">{{ field_config.description.label_ar|default:"المدة والتفاصيل" }}</span>
+                    <div class="p-4 bg-slate-50 rounded-xl text-xs text-slate-700 leading-relaxed font-medium whitespace-pre-wrap">{% if agreement.description %}{{ agreement.description }}{% else %}لا توجد تفاصيل مسجلة لهذه الاتفاقية.{% endif %}</div>
+                </div>
+                {% endif %}
 
                 {% if agreement.approval_notes %}
                 <div class="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-1">
@@ -141,18 +244,18 @@
                     </div>
                     <div>
                         <span class="text-slate-400 block">تاريخ الإنشاء</span>
-                        <span class="font-mono text-slate-700">{{ agreement.created_at|date:"d/m/Y - H:i" }}</span>
+                        <span class="font-mono text-slate-700" dir="ltr">{{ agreement.created_at|date:"Y-m-d H:i" }}</span>
                     </div>
                     <div>
                         <span class="text-slate-400 block">آخر تحديث</span>
-                        <span class="font-mono text-slate-700">{{ agreement.updated_at|date:"d/m/Y - H:i" }}</span>
+                        <span class="font-mono text-slate-700" dir="ltr">{{ agreement.updated_at|date:"Y-m-d H:i" }}</span>
                     </div>
                     {% if agreement.approved_by %}
                     <div class="pt-2 border-t border-slate-100">
-                        <span class="text-slate-400 block">تم الاعتماد / الرفض بواسطة</span>
+                        <span class="text-slate-400 block">تم الاعتماد / الإنجاز بواسطة</span>
                         <span class="font-bold text-slate-800">{{ agreement.approved_by.get_full_name|default:agreement.approved_by.username }}</span>
                         {% if agreement.approved_at %}
-                        <span class="text-[10px] text-slate-500 font-mono block">{{ agreement.approved_at|date:"d/m/Y - H:i" }}</span>
+                        <span class="text-[10px] text-slate-500 font-mono block" dir="ltr">{{ agreement.approved_at|date:"Y-m-d H:i" }}</span>
                         {% endif %}
                     </div>
                     {% endif %}
@@ -162,7 +265,7 @@
 
     </div>
 
-    <!-- Complete Agreement Timeline (Section 3 & 4) -->
+    <!-- Complete Agreement Timeline -->
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
             <div class="flex items-center gap-2.5">
@@ -171,7 +274,7 @@
                 </div>
                 <div>
                     <h3 class="text-sm font-black text-slate-900">سجل الأحداث والخط الزمني للاتفاقية</h3>
-                    <p class="text-[11px] text-slate-500">سجل زمني موحد لجميع مراحل الاتفاقية: الإنشاء، التعديلات، القرارات الإدارية، وتغيير الحالات</p>
+                    <p class="text-[11px] text-slate-500">سجل زمني موحد لجميع مراحل الاتفاقية: الإنشاء، التعديلات، وتغيير الحالات</p>
                 </div>
             </div>
             <span class="px-2.5 py-1 rounded-full bg-teal-50 text-[#1a8b8b] border border-teal-200 text-xs font-bold font-mono">
@@ -203,18 +306,12 @@
                                     <span>{{ ev.actor }}</span>
                                 </span>
                                 {% if ev.timestamp %}
-                                <span class="font-mono text-slate-400">{{ ev.timestamp|date:"Y-m-d H:i:s" }}</span>
+                                <span class="font-mono text-slate-400" dir="ltr">{{ ev.timestamp|date:"Y-m-d H:i:s" }}</span>
                                 {% endif %}
                             </div>
                         </div>
                         {% if ev.details %}
                         <p class="text-slate-700 font-medium leading-relaxed">{{ ev.details }}</p>
-                        {% endif %}
-                        {% if ev.approval_required %}
-                        <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                            <span class="material-symbols-outlined text-xs">pending_actions</span>
-                            <span>يتطلب اعتماد المدير</span>
-                        </div>
                         {% endif %}
                         {% if ev.changes %}
                         <div class="mt-2 pt-2 border-t border-slate-200/80 space-y-1">

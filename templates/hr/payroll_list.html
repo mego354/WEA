@@ -159,6 +159,12 @@
           <td class="p-3 whitespace-nowrap">
             <div class="inline-flex items-center gap-2">
               <a href="{% url 'hr_payroll_detail' r.pk %}" class="text-brand-600 font-bold hover:underline">عرض / إدارة</a>
+              {% if can_export %}
+              <button type="button" onclick="openPayrollPdfModal('{% url 'hr_payroll_pdf' r.pk %}', '{{ r.run_code|escapejs }}')" class="inline-flex items-center gap-0.5 text-slate-600 hover:text-[#27bebe] font-bold" title="طباعة / تصدير PDF">
+                <span class="material-symbols-outlined text-sm">picture_as_pdf</span>
+                <span>PDF</span>
+              </button>
+              {% endif %}
               {% if r.can_delete_row %}
                 {% if r.status == 'draft' or r.status == 'submitted' %}
                 <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_delete' r.pk %}', title: 'حذف كشف المرتبات', itemName: '{{ r.run_code|escapejs }}', message: 'هل أنت متأكد من حذف مسودة كشف المرتبات ({{ r.run_code|escapejs }})؟ سيتم فك ارتباط جميع التعديلات والحوافز وإعادتها لحالة معتمد.', submitText: 'حذف الكشف'})" class="text-rose-600 font-bold hover:underline">حذف</button>

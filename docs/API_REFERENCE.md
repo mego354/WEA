@@ -765,3 +765,44 @@ All upgraded list, report, dashboard, AJAX, and export endpoints accept any of t
   - **Form Body**: `lat`, `lng`, `accuracy`. Same privacy-preserving JSON contract (`target_location_name`, `allowed_radius_m`, `current_distance_m`, `excess_distance_m`, `accuracy_status`, `eligible`, `can_bypass_gps`).
 - `POST /hr/meetings/<pk>/checkin/` (`hr_meeting_checkin`, `@require_permission('hr:meetings/checkin')`):
   - Accepts `force_bypass=1` + `bypass_reason` strictly when the actor holds `hr:attendance/bypass_gps` (**unconditionally mandatory** non-empty `bypass_reason` per Decision 5 regardless of `HRSettings`, logged as `MEETING_GPS_BYPASSED`). JSON error responses include `gps_failure` and `can_bypass_gps` flags.
+
+---
+
+## 10. Unified Payroll/Payslip PDFs, Agreement PDF & Catalog Product Search API
+
+### 10.1 Payroll & Payslip PDF Endpoints (`hr/views.py`)
+- `GET /hr/payroll/<int:pk>/pdf/` (`hr_payroll_pdf`)
+  - **Permission**: `@require_permission('hr:payroll/export')` + `payrollrun` view scope + `payrollentry` scoped queryset.
+  - **Query Parameters**: `format=detailed|simple` (default `detailed`), `download=1` (attachment vs inline preview), `include_signatures=1|0`, `include_notes=1|0`, `include_company_info=1|0`.
+  - **Response**: `application/pdf` (`X-Content-Type-Options: nosniff`), branded A4 ReportLab PDF (`PDF_GENERATED` audit log).
+- `GET /hr/payroll/entry/<int:entry_id>/payslip/pdf/` (`hr_payroll_entry_payslip_pdf`)
+  - **Permission**: Dual authorization — employee self-service (`hr:self_service/view`, own `approved`/`partially_paid`/`paid` entry only) OR HR/Finance (`hr:payroll/view` + object-level `view` DataScope).
+  - **Query Parameters**: `download=1` (optional attachment), `include_signatures=1|0`, `include_notes=1|0`, `include_company_info=1|0`.
+  - **Response**: `application/pdf` (`X-Content-Type-Options: nosniff`), Portrait A4 ReportLab PDF (`PDF_GENERATED` audit log).
+
+### 10.2 Reusable Catalog Product Search API (`catalog/views.py`)
+- `GET /catalog/api/search/?q=<text>&limit=<N>` (`catalog_products_search_api`)
+  - **Permissions**: `@require_permission(['catalog:products/list', 'catalog:products/view', 'activities:agreements/create', 'activities:agreements/edit', 'activities:agreements/list', 'sales:orders/create', 'purchases:orders/create', 'inventory:memos/manage'])`.
+  - **Behavior**: Arabic-normalized search (`filter_by_arabic_search`) across `name`, `sku_code`, `barcode`, `generic_name`, `category__name` strictly over `is_active=True` products. Never exposes `default_purchase_cost`.
+  - **Response (`200 OK`)**:
+    ```json
+    {
+      "results": [
+        {"id": 10, "name": "بانادول إكسترا", "sku_code": "SKU-PAN-1", "unit": "علبة", "category_name": "أدوية عامة", "retail_price": "45.00", "text": "بانادول إكسترا (SKU-PAN-1)"}
+      ],
+      "count": 1
+    }
+    ```
+
+### 10.3 Agreement v2 PDF & Settings Endpoints (`activities/views.py`, `master_data/views.py`)
+- `GET /activities/agreements/<int:pk>/pdf/` (alias `/agreements/<int:pk>/pdf/`, `agreement_pdf`)
+  - **Permission**: `@require_permission('activities:agreements/pdf')` + object-level `can_user_access_object(user, agreement, 'view')`.
+  - **Query Parameters**: `download=1`, `include_signatures=1|0`, `include_company_info=1|0`.
+  - **Response**: `application/pdf` (`X-Content-Type-Options: nosniff`), branded Portrait A4 ReportLab PDF with Q6 privacy-safe clients, product-quantity snapshot table, split-safe multiline `المدة والتفاصيل`, and `PDF_GENERATED` audit log.
+- `GET /activities/agreements/` & `GET /activities/agreements/export/`: Support additional multi-select filters `position` (`AgreementPositionOption` IDs) and `product` (`Product` IDs) with full Excel export parity.
+- **Agreement Settings (`/home/settings/agreements/`, `/settings/agreements/`, `settings:agreements/manage`)**:
+  - `POST /home/settings/agreements/positions/add/` (`agreement_position_create`)
+  - `POST /home/settings/agreements/positions/<pk>/edit/` (`agreement_position_edit`)
+  - `POST /home/settings/agreements/positions/<pk>/toggle/` (`agreement_position_toggle`)
+  - `POST /home/settings/agreements/positions/<pk>/delete/` (`agreement_position_delete`, `ProtectedError`-safe)
+  - `POST /home/settings/agreements/fields/save/` (`agreement_fields_save`)

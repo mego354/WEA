@@ -3039,6 +3039,7 @@ def get_subareas(request):
     'sales:orders/create',
     'sales:orders/list',
     'activities:agreements/create',
+    'activities:agreements/edit',
     'activities:agreements/list',
 ])
 def customers_search_api(request):

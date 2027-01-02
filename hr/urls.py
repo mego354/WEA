@@ -105,9 +105,11 @@ urlpatterns = [
     path('payroll/<int:pk>/reverse/', views.payroll_reverse, name='hr_payroll_reverse'),
     path('payroll/<int:pk>/bulk-disburse/', views.payroll_bulk_disburse, name='hr_payroll_bulk_disburse'),
     path('payroll/<int:pk>/export/', views.payroll_export_excel, name='hr_payroll_export'),
+    path('payroll/<int:pk>/pdf/', views.payroll_run_pdf, name='hr_payroll_pdf'),
     path('payroll/entry/<int:entry_id>/edit/', views.payroll_entry_update, name='hr_payroll_entry_update'),
     path('payroll/entry/<int:entry_id>/remove/', views.payroll_entry_remove, name='hr_payroll_entry_remove'),
     path('payroll/entry/<int:entry_id>/disburse/', views.payroll_disburse_entry, name='hr_payroll_disburse_entry'),
     path('payroll/entry/<int:entry_id>/payslip/', views.payroll_entry_payslip, name='hr_payroll_entry_payslip'),
+    path('payroll/entry/<int:entry_id>/payslip/pdf/', views.payroll_entry_payslip_pdf, name='hr_payroll_entry_payslip_pdf'),
     path('payroll/disbursement/<int:disb_id>/reverse/', views.payroll_disbursement_reverse, name='hr_payroll_disbursement_reverse'),
 ]

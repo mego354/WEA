@@ -710,7 +710,14 @@ def build_arabic_notification(
 
     elif event_code.startswith('activities.agreement_'):
         agr_serial = getattr(target_obj, 'serial_num', None) or getattr(target_obj, 'pk', None) or ''
-        cust_name = getattr(getattr(target_obj, 'customer', None), 'name', '') or ''
+        cust_name = ''
+        if target_obj is not None:
+            try:
+                all_c = target_obj.all_contacts
+                if all_c:
+                    cust_name = all_c[0].name if len(all_c) == 1 else f"{all_c[0].name} (+{len(all_c) - 1})"
+            except Exception:
+                cust_name = getattr(getattr(target_obj, 'customer', None), 'name', '') or ''
         amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None and getattr(target_obj, 'amount', None) else ''
         if event_code == 'activities.agreement_created':
             meta['requires_action'] = True
