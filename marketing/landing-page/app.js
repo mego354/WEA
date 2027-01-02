@@ -19,11 +19,13 @@ import {
   evaluateSelection,
   formatEgp,
   getPackagePrice,
+  getSortedModuleKeysForIndustry,
 } from './selector.js';
 
 const LIVE_TOUR_MODULES = [
   {
     key: 'dashboard',
+    categoryTag: 'ERP • لوحة القيادة',
     label: 'لوحة القيادة',
     title: 'لوحة القيادة التنفيذية وتحليل المناطق',
     route: '/home/',
@@ -44,6 +46,7 @@ const LIVE_TOUR_MODULES = [
   },
   {
     key: 'crm',
+    categoryTag: 'CRM • إدارة العملاء 360°',
     label: 'CRM 360°',
     title: 'ملف العميل 360° والجدول الزمني الموحد',
     route: '/contacts/1/',
@@ -64,6 +67,7 @@ const LIVE_TOUR_MODULES = [
   },
   {
     key: 'sales_fefo',
+    categoryTag: 'ERP • المبيعات والمخازن FEFO',
     label: 'المبيعات والمخازن FEFO',
     title: 'المبيعات وحد الائتمان والتشغيلات وتواريخ الصلاحية FEFO',
     route: '/inventory/?tab=lots',
@@ -84,6 +88,7 @@ const LIVE_TOUR_MODULES = [
   },
   {
     key: 'finance_gl',
+    categoryTag: 'Finance • المحاسبة والأستاذ العام',
     label: 'المحاسبة والقوائم الـ 6',
     title: 'الأستاذ العام والقوائم المالية الست واللوحة المالية الموحدة',
     route: '/finance/statements/',
@@ -104,6 +109,7 @@ const LIVE_TOUR_MODULES = [
   },
   {
     key: 'field_gps',
+    categoryTag: 'CRM Field • الزيارات الميدانية GPS',
     label: 'الزيارات الميدانية GPS',
     title: 'التخطيط الجماعي للزيارات وأجندة المندوب بالـ GPS',
     route: '/planned-visits/',
@@ -124,6 +130,7 @@ const LIVE_TOUR_MODULES = [
   },
   {
     key: 'hr_payroll',
+    categoryTag: 'HR • الموارد البشرية والمرتبات',
     label: 'الموارد البشرية والمرتبات',
     title: 'الحضور بالـ GPS ومسير الرواتب المرتبط بالعمولات والعهد',
     route: '/hr/attendance/',
@@ -204,7 +211,7 @@ const state = {
   activeTourKey: LIVE_TOUR_MODULES[0].key,
   activeTourViewport: 'desktop',
   activeHotspotId: 1,
-  saasUsers: LANDING_CONFIG.saasComparison.defaultUsers || 30,
+  saasUsers: LANDING_CONFIG.saasComparison.defaultUsers || 15,
   saasOwnership: 'deployed_only',
 };
 
@@ -214,9 +221,13 @@ function applyBrandConfig() {
   if (LANDING_CONFIG.primaryHoverColor) root.style.setProperty('--brand-hover', LANDING_CONFIG.primaryHoverColor);
 
   const shortName = LANDING_CONFIG.brandShortName || LANDING_CONFIG.brandName;
-  document.title = `${shortName} | ${LANDING_CONFIG.tagline}`;
+  const companyName = LANDING_CONFIG.companyName || 'Accurra';
+  document.title = `${shortName} (${companyName}) | ${LANDING_CONFIG.tagline}`;
   document.querySelectorAll('[data-brand-short]').forEach((el) => {
     el.textContent = shortName;
+  });
+  document.querySelectorAll('[data-company-name]').forEach((el) => {
+    el.textContent = companyName;
   });
   document.querySelectorAll('[data-copyright-year]').forEach((el) => {
     el.textContent = LANDING_CONFIG.copyrightYear;
@@ -225,6 +236,48 @@ function applyBrandConfig() {
     el.textContent = LANDING_CONFIG.contactEmail;
     if (el.tagName === 'A') el.href = `mailto:${LANDING_CONFIG.contactEmail}`;
   });
+  if (LANDING_CONFIG.phoneDisplay) {
+    document.querySelectorAll('[data-contact-phone]').forEach((el) => {
+      el.textContent = LANDING_CONFIG.phoneDisplay;
+    });
+  }
+  if (LANDING_CONFIG.phoneNumber) {
+    document.querySelectorAll('[data-contact-phone-link]').forEach((el) => {
+      el.href = `tel:${LANDING_CONFIG.phoneNumber}`;
+    });
+  }
+  if (LANDING_CONFIG.whatsappDisplay) {
+    document.querySelectorAll('[data-contact-whatsapp]').forEach((el) => {
+      el.textContent = LANDING_CONFIG.whatsappDisplay;
+    });
+  }
+  if (LANDING_CONFIG.whatsappNumber) {
+    document.querySelectorAll('[data-contact-whatsapp-link]').forEach((el) => {
+      el.href = `https://wa.me/${String(LANDING_CONFIG.whatsappNumber).replace(/[^0-9]/g, '')}`;
+    });
+  }
+}
+
+function renderSolutionsModules() {
+  const grid = document.getElementById('solutions-modules-grid');
+  if (!grid) return;
+
+  grid.innerHTML = LIVE_TOUR_MODULES.map(
+    (m) => `
+    <article class="card solution-card">
+      <div class="solution-card__thumb" data-jump-tour="${m.key}" role="button" tabindex="0" aria-label="معاينة شاشة ${m.label}">
+        <img src="${assetUrl(m.desktopImg)}" alt="${m.title}" decoding="async" />
+        <span class="solution-card__tag">${m.categoryTag}</span>
+      </div>
+      <div class="solution-card__body">
+        <h3>${m.label}</h3>
+        <p class="card-desc">${m.summary}</p>
+        <button type="button" class="btn btn--soft btn--sm solution-card__cta" data-jump-tour="${m.key}">
+          معاينة الشاشة في الجولة ←
+        </button>
+      </div>
+    </article>`
+  ).join('');
 }
 
 function assetUrl(relPath) {
@@ -351,18 +404,23 @@ function renderSaasSavings() {
 
   if (usersOut) usersOut.textContent = `${res.users} مستخدم`;
   if (saasCostOut) {
-    saasCostOut.textContent = `${formatEgp(res.saasTotalEgp, res.currency)} (~$${res.saasTotalUsd.toLocaleString('en-US')})`;
+    saasCostOut.textContent = `${formatEgp(res.saasTotalEgp, res.currency)} (${res.monthlyPerUserEgp} ج.م/مستخدم/شهرياً)`;
   }
   if (ownCostOut) {
     ownCostOut.textContent = `${formatEgp(res.oneTimeCost, res.currency)} (مرة واحدة للأبد)`;
   }
   if (saasBar) saasBar.style.width = '100%';
   if (ownBar) {
-    const pctWidth = Math.max(8, Math.min(100, Math.round((res.oneTimeCost / Math.max(1, res.saasTotalEgp)) * 100)));
+    const pctWidth = Math.max(10, Math.min(100, Math.round((res.oneTimeCost / Math.max(1, res.saasTotalEgp)) * 100)));
     ownBar.style.width = `${pctWidth}%`;
   }
   if (saveAmount) saveAmount.textContent = formatEgp(res.savingsEgp, res.currency);
-  if (savePct) savePct.textContent = `توفير ${res.savingsPct}% خلال ${res.years} سنوات`;
+  if (savePct) {
+    savePct.textContent =
+      res.savingsEgp > 0
+        ? `توفير ${res.savingsPct}% خلال ${res.years} سنوات`
+        : 'التملك أوفر على المدى الطويل بدون اشتراكات';
+  }
 
   document.querySelectorAll('[data-saas-ownership]').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.saasOwnership === state.saasOwnership);
@@ -434,19 +492,41 @@ function renderSelector() {
   const q2 = document.getElementById('selector-q2');
   const autoSet = new Set(ev.autoIncludedModules);
   const selectedSet = new Set(state.modules);
+  const recommendedSet = new Set(ev.industry.defaultModules || []);
+  const pricing = LANDING_CONFIG.pricing;
   if (q2) {
-    const keys = Object.keys(MODULE_CATALOG).filter((k) => k !== 'core');
+    const keys = getSortedModuleKeysForIndustry(state.industry, state.modules, ev.autoIncludedModules);
     q2.innerHTML = keys
       .map((key) => {
         const mod = MODULE_CATALOG[key];
         const isUserSel = selectedSet.has(key);
         const isAuto = !isUserSel && autoSet.has(key);
-        const cls = isUserSel ? 'is-selected' : isAuto ? 'is-auto' : '';
-        const badge = isAuto ? '<span class="auto-badge">تلقائي</span>' : isUserSel ? '<span class="auto-badge">✓</span>' : '';
+        const isRecommended = recommendedSet.has(key);
+        const cls = [
+          isUserSel ? 'is-selected' : isAuto ? 'is-auto' : '',
+          isRecommended ? 'is-recommended' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const badge = isAuto
+          ? '<span class="auto-badge">تلقائي</span>'
+          : isUserSel && isRecommended
+            ? '<span class="auto-badge auto-badge--recommended">مطلوب لنشاطك ✓</span>'
+            : isUserSel
+              ? '<span class="auto-badge">✓</span>'
+              : isRecommended
+                ? '<span class="auto-badge auto-badge--hint">مقترح لنشاطك</span>'
+                : '';
+        const modPrice = pricing && pricing.enabled && pricing.P_MOD ? Number(pricing.P_MOD[key] || 0) : null;
+        const priceMeta =
+          modPrice !== null
+            ? `<span class="choice-btn__price">${modPrice > 0 ? `+${formatEgp(modPrice, cur)}` : 'مشمول مجاناً'}</span>`
+            : '';
         return `
         <button type="button" class="choice-btn ${cls}" data-q2="${key}" aria-pressed="${isUserSel || isAuto}">
           <span class="choice-btn__title"><span>${mod.shortLabel}</span>${badge}</span>
           <span class="choice-btn__desc">${mod.description}</span>
+          ${priceMeta}
         </button>`;
       })
       .join('');
@@ -486,20 +566,32 @@ function renderSelector() {
   }
 
   const q5 = document.getElementById('selector-q5');
+  const offerBannerEl = document.getElementById('january-offer-banner');
   const srvSet = new Set(state.services);
-  const pricing = LANDING_CONFIG.pricing;
+  const janOffer = pricing && pricing.januaryOffer && pricing.januaryOffer.enabled ? pricing.januaryOffer : null;
+  if (offerBannerEl) {
+    if (janOffer) {
+      offerBannerEl.innerHTML = `<strong>🎁 ${janOffer.bannerTitle}:</strong> <span>${janOffer.bannerText}</span>`;
+      offerBannerEl.style.display = 'flex';
+    } else {
+      offerBannerEl.style.display = 'none';
+    }
+  }
   if (q5) {
     q5.innerHTML = OPTIONAL_SERVICE_OPTIONS.map((opt) => {
-      let priceTag = opt.billingLabel;
+      let origPriceText = opt.billingLabel;
       if (pricing && pricing.enabled) {
-        if (opt.key === 'excel_migration') priceTag = `${formatEgp(pricing.S_SETUP.excel_migration[state.teamSize], cur)} • مرة واحدة`;
-        if (opt.key === 'training') priceTag = `${formatEgp(pricing.S_SETUP.training[state.teamSize], cur)} • مرة واحدة`;
-        if (opt.key === 'hosting_domain') priceTag = `${formatEgp(pricing.R_ANNUAL.hosting_domain[state.teamSize], cur)} / سنوياً`;
-        if (opt.key === 'annual_support') priceTag = `${formatEgp(pricing.R_ANNUAL.annual_support[state.teamSize], cur)} / سنوياً`;
+        if (opt.key === 'excel_migration') origPriceText = `${formatEgp(pricing.S_SETUP.excel_migration[state.teamSize], cur)}`;
+        if (opt.key === 'training') origPriceText = `${formatEgp(pricing.S_SETUP.training[state.teamSize], cur)}`;
+        if (opt.key === 'hosting_domain') origPriceText = `${formatEgp(pricing.R_ANNUAL.hosting_domain[state.teamSize], cur)}/سنة`;
+        if (opt.key === 'annual_support') origPriceText = `${formatEgp(pricing.R_ANNUAL.annual_support[state.teamSize], cur)}/سنة`;
       }
+      const badgeHtml = janOffer
+        ? `<span class="auto-badge auto-badge--offer"><s class="price-strike-light">${origPriceText}</s> مجاناً</span>`
+        : `<span class="auto-badge" style="background:${opt.billingType === 'one_time' ? 'var(--brand-primary)' : 'var(--slate-700)'}">${origPriceText}</span>`;
       return `
       <button type="button" class="choice-btn ${srvSet.has(opt.key) ? 'is-selected' : ''}" data-q5="${opt.key}" aria-pressed="${srvSet.has(opt.key)}">
-        <span class="choice-btn__title"><span>${opt.label}</span><span class="auto-badge" style="background:${opt.billingType === 'one_time' ? 'var(--brand-primary)' : 'var(--slate-700)'}">${priceTag}</span></span>
+        <span class="choice-btn__title"><span>${opt.label}</span>${badgeHtml}</span>
         <span class="choice-btn__desc">${opt.description}</span>
       </button>`;
     }).join('');
@@ -516,15 +608,32 @@ function renderSelector() {
   if (pkgName) pkgName.textContent = ev.matchedPackage.packageName;
   if (priceBox) {
     if (ev.estimate.mode === 'live_egp') {
+      const setupLine =
+        ev.estimate.januaryOfferActive && ev.estimate.setupServicesOriginalTotal > 0
+          ? ` + التأسيس: <s class="price-strike-light">${formatEgp(ev.estimate.setupServicesOriginalTotal, cur)}</s> <strong style="color:#6ee7b7;">مجاناً (عرض يناير)</strong>`
+          : ev.estimate.setupServicesTotal > 0
+            ? ` + خدمات تأسيس: ${formatEgp(ev.estimate.setupServicesTotal, cur)}`
+            : ' (شامل التثبيت)';
+      const annualLine =
+        ev.estimate.januaryOfferActive && ev.estimate.annualOptionalOriginalTotal > 0
+          ? `<s class="price-strike-light">${formatEgp(ev.estimate.annualOptionalOriginalTotal, cur)}</s> <strong style="color:#6ee7b7;">0 ج.م للسنة الأولى (عرض يناير)</strong>`
+          : ev.estimate.annualOptionalTotal > 0
+            ? `${formatEgp(ev.estimate.annualOptionalTotal, cur)} / سنوياً`
+            : '0 ج.م (استضافة ذاتية على سيرفرك)';
+      const offerPill =
+        ev.estimate.januaryOfferActive && ev.estimate.offerSavingsTotal > 0
+          ? `<div class="offer-savings-pill">🎁 عرض حتى نهاية يناير: وفّرت ${formatEgp(ev.estimate.offerSavingsTotal, cur)} على الخدمات الاختيارية!</div>`
+          : '';
       priceBox.innerHTML = `
         <div class="price-hero-box__label">إجمالي التملك والتأسيس (يُدفع مرة واحدة فقط)</div>
         <div class="price-hero-box__val">${formatEgp(ev.estimate.oneTimeTotal, cur)}</div>
         <div class="price-hero-box__sub">
-          الترخيص: ${formatEgp(ev.estimate.licenseTotal, cur)}${ev.estimate.setupServicesTotal > 0 ? ` + خدمات تأسيس: ${formatEgp(ev.estimate.setupServicesTotal, cur)}` : ' (شامل التثبيت)'}
+          الترخيص: ${formatEgp(ev.estimate.licenseTotal, cur)}${setupLine}
         </div>
+        ${offerPill}
         <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.24);font-size:0.8rem;color:#cbd5e1;">
           <strong>خدمات سنوية اختيارية منفصلة:</strong>
-          ${ev.estimate.annualOptionalTotal > 0 ? `${formatEgp(ev.estimate.annualOptionalTotal, cur)} / سنوياً` : '0 ج.م (استضافة ذاتية على سيرفرك)'}
+          ${annualLine}
         </div>
       `;
     } else {
@@ -657,14 +766,27 @@ function wireEvents() {
 
   const slider = document.getElementById('saas-users-slider');
   if (slider) {
+    const cmp = LANDING_CONFIG.saasComparison || {};
+    if (cmp.minUsers) slider.min = String(cmp.minUsers);
+    if (cmp.maxUsers) slider.max = String(cmp.maxUsers);
     slider.value = String(state.saasUsers);
     slider.addEventListener('input', () => {
-      state.saasUsers = Number(slider.value) || 30;
+      state.saasUsers = Number(slider.value) || cmp.defaultUsers || 15;
       renderSaasSavings();
     });
   }
 
   document.addEventListener('click', (e) => {
+    const jumpTour = e.target.closest('[data-jump-tour]');
+    if (jumpTour) {
+      state.activeTourKey = jumpTour.dataset.jumpTour;
+      state.activeTourViewport = 'desktop';
+      state.activeHotspotId = 1;
+      renderLiveTour();
+      document.getElementById('live-tour')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
     const tourBtn = e.target.closest('[data-tour-key]');
     if (tourBtn) {
       state.activeTourKey = tourBtn.dataset.tourKey;
@@ -738,6 +860,13 @@ function wireEvents() {
         state.industry = ind.key;
         state.modules = [...ind.defaultModules];
         renderSelector();
+        const step2 = document.getElementById('selector-step-2');
+        if (step2) {
+          step2.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          step2.classList.remove('is-highlighted');
+          void step2.offsetWidth;
+          step2.classList.add('is-highlighted');
+        }
       }
       return;
     }
@@ -836,6 +965,7 @@ function wireEvents() {
 
 document.addEventListener('DOMContentLoaded', () => {
   applyBrandConfig();
+  renderSolutionsModules();
   renderLiveTour();
   renderGalleryAndVideos();
   renderSaasSavings();

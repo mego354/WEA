@@ -8,12 +8,14 @@ import { LANDING_CONFIG } from '../config.js';
 import {
   COMMERCIAL_PACKAGES,
   INDUSTRY_OPTIONS,
+  MODULE_CATALOG,
   buildQuoteSummaryText,
   buildWhatsAppUrl,
   calculatePricingEstimate,
   calculateSaasSavings,
   evaluateSelection,
   getPackagePrice,
+  getSortedModuleKeysForIndustry,
   matchCommercialPackage,
   resolveModuleDependencies,
   sanitizeWhatsAppNumber,
@@ -37,7 +39,7 @@ test('dependency resolver auto-includes transitive modules matching master_data/
   assert.ok(resolveModuleDependencies(['inventory']).resolvedModules.includes('catalog'));
 });
 
-test('all 5 canonical commercial packages match cleanly and carry exact live EGP starter pricing', () => {
+test('all 5 canonical commercial packages match exact additive module sums and max deployed price is strictly 55,000 EGP', () => {
   const expected = {
     crm_field_force: [25000, 55000],
     hr_finance: [28000, 60000],
@@ -49,6 +51,8 @@ test('all 5 canonical commercial packages match cleanly and carry exact live EGP
   assert.equal(LANDING_CONFIG.pricing.enabled, true);
   assert.equal(LANDING_CONFIG.pricingMode, 'live_egp');
 
+  const { P_CORE, P_MOD } = LANDING_CONFIG.pricing;
+
   for (const [pkgKey, [depPrice, srcPrice]] of Object.entries(expected)) {
     const pkg = COMMERCIAL_PACKAGES[pkgKey];
     const dep = resolveModuleDependencies(pkg.modules);
@@ -57,18 +61,63 @@ test('all 5 canonical commercial packages match cleanly and carry exact live EGP
     assert.equal(matched.isExactPackage, true);
     assert.equal(getPackagePrice(pkgKey, 'deployed_only', LANDING_CONFIG), depPrice);
     assert.equal(getPackagePrice(pkgKey, 'full_source', LANDING_CONFIG), srcPrice);
+
+    // Every canonical bundle deployed price must equal P_CORE + sum(P_MOD[m]) to the exact pound
+    const additiveSum =
+      P_CORE +
+      pkg.modules
+        .filter((m) => m !== 'core')
+        .reduce((acc, m) => acc + Number(P_MOD[m] || 0), 0);
+    assert.equal(additiveSum, depPrice, `${pkgKey} additive module sum must equal ${depPrice}`);
   }
+
+  // Max sum across ALL modules is strictly 55,000 EGP (deployed_only)
+  const allMods = Object.keys(MODULE_CATALOG).filter((k) => k !== 'core');
+  const fullEst = calculatePricingEstimate(
+    { modules: allMods, teamSize: 'large', ownership: 'deployed_only', services: [] },
+    LANDING_CONFIG
+  );
+  assert.equal(fullEst.licenseTotal, 55000);
+  assert.equal(fullEst.oneTimeTotal, 55000);
+
+  // Any custom non-bundle subset must never exceed 55,000 EGP (deployed_only)
+  const customSubset = calculatePricingEstimate(
+    {
+      modules: allMods.filter((m) => m !== 'purchases'),
+      teamSize: 'medium',
+      ownership: 'deployed_only',
+      services: [],
+    },
+    LANDING_CONFIG
+  );
+  assert.ok(customSubset.licenseTotal <= 55000, `Custom subset exceeded 55,000 cap: ${customSubset.licenseTotal}`);
+  assert.equal(customSubset.licenseTotal, 52000); // 55,000 - 3,000 (purchases)
 });
 
-test('Q1 industry presets resolve to expected packages', () => {
+test('Q1 industry presets resolve to expected packages and dynamically sort needed modules to the top', () => {
   for (const ind of INDUSTRY_OPTIONS) {
     const ev = evaluateSelection({ industry: ind.key, modules: ind.defaultModules }, LANDING_CONFIG);
     assert.equal(ev.matchedPackage.packageKey, ind.defaultPackage);
+
+    const sorted = getSortedModuleKeysForIndustry(ind.key, ind.defaultModules, ev.autoIncludedModules);
+    const neededCount = ind.defaultModules.length;
+    const topSlice = new Set(sorted.slice(0, neededCount));
+    for (const needed of ind.defaultModules) {
+      assert.ok(topSlice.has(needed), `Industry ${ind.key} must sort needed module ${needed} to top`);
+    }
   }
+
+  // Switching from b2b_field_services to general_trading changes top-sorted modules dynamically
+  const b2bTop = getSortedModuleKeysForIndustry('b2b_field_services', ['contacts', 'activities', 'reports'], []);
+  const tradingTop = getSortedModuleKeysForIndustry('general_trading', ['contacts', 'catalog', 'inventory', 'sales', 'purchases', 'treasury', 'reports'], []);
+  assert.ok(b2bTop.slice(0, 3).includes('activities'));
+  assert.ok(!tradingTop.slice(0, 7).includes('activities'));
+  assert.ok(tradingTop.slice(0, 7).includes('sales'));
 });
 
-test('live EGP selector strictly separates one-time license+setup from optional annual services (and supports quote_only fallback)', () => {
-  const est = calculatePricingEstimate(
+test('January offer makes all Step-5 optional services free in calculator while preserving standard pricing when disabled', () => {
+  // With active January offer (default config)
+  const janEst = calculatePricingEstimate(
     {
       modules: COMMERCIAL_PACKAGES.complete_distribution.modules,
       teamSize: 'medium',
@@ -77,11 +126,38 @@ test('live EGP selector strictly separates one-time license+setup from optional 
     },
     LANDING_CONFIG
   );
-  assert.equal(est.mode, 'live_egp');
-  assert.equal(est.licenseTotal, 45000);
-  assert.equal(est.setupServicesTotal, 7500); // 3,500 + 4,000
-  assert.equal(est.oneTimeTotal, 52500);
-  assert.equal(est.annualOptionalTotal, 18000); // 10,000 medium + 8,000 support
+  assert.equal(janEst.mode, 'live_egp');
+  assert.equal(janEst.januaryOfferActive, true);
+  assert.equal(janEst.licenseTotal, 45000);
+  assert.equal(janEst.setupServicesOriginalTotal, 7500);
+  assert.equal(janEst.setupServicesTotal, 0);
+  assert.equal(janEst.oneTimeTotal, 45000);
+  assert.equal(janEst.annualOptionalOriginalTotal, 18000);
+  assert.equal(janEst.annualOptionalTotal, 0);
+  assert.equal(janEst.offerSavingsTotal, 25500);
+
+  // With January offer disabled, standard separation of one-time setup vs annual services applies
+  const noOfferCfg = {
+    ...LANDING_CONFIG,
+    pricing: {
+      ...LANDING_CONFIG.pricing,
+      januaryOffer: { ...LANDING_CONFIG.pricing.januaryOffer, enabled: false },
+    },
+  };
+  const stdEst = calculatePricingEstimate(
+    {
+      modules: COMMERCIAL_PACKAGES.complete_distribution.modules,
+      teamSize: 'medium',
+      ownership: 'deployed_only',
+      services: ['excel_migration', 'training', 'hosting_domain', 'annual_support'],
+    },
+    noOfferCfg
+  );
+  assert.equal(stdEst.januaryOfferActive, false);
+  assert.equal(stdEst.licenseTotal, 45000);
+  assert.equal(stdEst.setupServicesTotal, 7500);
+  assert.equal(stdEst.oneTimeTotal, 52500);
+  assert.equal(stdEst.annualOptionalTotal, 18000);
 
   // Custom non-package selection uses P_CORE + P_MOD * M_SOURCE
   const customSrc = calculatePricingEstimate(
@@ -93,9 +169,9 @@ test('live EGP selector strictly separates one-time license+setup from optional 
     },
     LANDING_CONFIG
   );
-  // (12000 + 4000 + 6000) * 2.1 = 46200
-  assert.equal(customSrc.licenseTotal, 46200);
-  assert.equal(customSrc.oneTimeTotal, 46200);
+  // (11000 + 5000 + 2500) * 2.1 = 38850
+  assert.equal(customSrc.licenseTotal, 38850);
+  assert.equal(customSrc.oneTimeTotal, 38850);
   assert.equal(customSrc.annualOptionalTotal, 0);
 
   // Flipping pricing.enabled = false cleanly restores quote_only mode
@@ -105,25 +181,30 @@ test('live EGP selector strictly separates one-time license+setup from optional 
   assert.equal(qEst.oneTimeTotal, null);
 });
 
-test('3-year SaaS savings calculator computes accurate EGP savings without per-seat billing', () => {
-  const s30 = calculateSaasSavings(30, 'complete_distribution', 'deployed_only', LANDING_CONFIG);
-  // 30 users * $25 * 36 months = $27,000 * 50 EGP = 1,350,000 EGP; minus 45,000 = 1,305,000 EGP
-  assert.equal(s30.saasTotalUsd, 27000);
-  assert.equal(s30.saasTotalEgp, 1350000);
-  assert.equal(s30.oneTimeCost, 45000);
-  assert.equal(s30.savingsEgp, 1305000);
-  assert.equal(s30.savingsPct, 97);
+test('3-year SaaS savings calculator uses realistic Egyptian/MENA SaaS subscription pricing', () => {
+  const s15 = calculateSaasSavings(15, 'complete_distribution', 'deployed_only', LANDING_CONFIG);
+  // 15 users * 200 EGP/month * 36 months = 108,000 EGP; minus 45,000 = 63,000 EGP (58%)
+  assert.equal(s15.monthlyPerUserEgp, 200);
+  assert.equal(s15.saasTotalEgp, 108000);
+  assert.equal(s15.oneTimeCost, 45000);
+  assert.equal(s15.savingsEgp, 63000);
+  assert.equal(s15.savingsPct, 58);
 
-  const s100 = calculateSaasSavings(100, 'complete_distribution', 'full_source', LANDING_CONFIG);
-  assert.equal(s100.oneTimeCost, 95000);
-  assert.ok(s100.savingsEgp > s30.savingsEgp);
+  const s50 = calculateSaasSavings(50, 'complete_distribution', 'full_source', LANDING_CONFIG);
+  assert.equal(s50.saasTotalEgp, 360000);
+  assert.equal(s50.oneTimeCost, 95000);
+  assert.equal(s50.savingsEgp, 265000);
 });
 
-test('WhatsApp builder sanitizes phone numbers and URL-encodes all 5 answers + live EGP totals', () => {
-  assert.equal(sanitizeWhatsAppNumber('[201XXXXXXXXX]'), '');
-  assert.equal(sanitizeWhatsAppNumber('+20 101-234-5678'), '201012345678');
+test('Accurra branding, WhatsApp (+201099550909), phone (+201026004642), and landing-page structure are configured accurately', () => {
+  assert.equal(LANDING_CONFIG.companyName, 'Accurra');
+  assert.equal(LANDING_CONFIG.brandShortName, 'النخبة ERP');
+  assert.equal(LANDING_CONFIG.whatsappNumber, '201099550909');
+  assert.equal(LANDING_CONFIG.phoneNumber, '+201026004642');
 
-  const cfg = { ...LANDING_CONFIG, whatsappNumber: '+20 101 234 5678' };
+  assert.equal(sanitizeWhatsAppNumber('[201XXXXXXXXX]'), '');
+  assert.equal(sanitizeWhatsAppNumber('+201099550909'), '201099550909');
+
   const sampleState = {
     industry: 'pharma_distribution',
     modules: COMMERCIAL_PACKAGES.complete_distribution.modules,
@@ -131,16 +212,31 @@ test('WhatsApp builder sanitizes phone numbers and URL-encodes all 5 answers + l
     ownership: 'full_source',
     services: ['excel_migration', 'hosting_domain'],
   };
-  const summary = buildQuoteSummaryText(sampleState, cfg);
+  const summary = buildQuoteSummaryText(sampleState, LANDING_CONFIG);
+  assert.match(summary, /Accurra/);
+  assert.match(summary, /النخبة ERP/);
   assert.match(summary, /توزيع أدوية/);
   assert.match(summary, /التملك الكامل/);
-  assert.match(summary, /98,500 ج\.م/); // 95,000 + 3,500
-  assert.match(summary, /10,000 ج\.م \/ سنوياً/);
+  assert.match(summary, /95,000 ج\.م/); // January offer waives 3,500 setup
+  assert.match(summary, /عرض حتى نهاية يناير/);
 
-  const url = buildWhatsAppUrl(sampleState, cfg, { companyName: 'شركة الرواد', phone: '01099998888' });
-  assert.ok(url.startsWith('https://wa.me/201012345678?text='));
+  const url = buildWhatsAppUrl(sampleState, LANDING_CONFIG, { companyName: 'شركة الرواد', phone: '01099998888' });
+  assert.ok(url.startsWith('https://wa.me/201099550909?text='));
   const decoded = decodeURIComponent(url.split('?text=')[1]);
   assert.match(decoded, /شركة الرواد/);
+
+  // Verify index.html structure: #solutions grid, #selector-step-2, #january-offer-banner, and #savings moved after #faq
+  const html = fs.readFileSync(path.join(LANDING_ROOT, 'index.html'), 'utf8');
+  assert.ok(html.includes('id="solutions-modules-grid"'));
+  assert.ok(html.includes('id="selector-step-2"'));
+  assert.ok(html.includes('id="january-offer-banner"'));
+  assert.ok(html.includes('+201026004642'));
+  assert.ok(html.includes('201099550909'));
+  assert.ok(html.includes('Accurra'));
+  const faqIdx = html.indexOf('id="faq"');
+  const savingsIdx = html.indexOf('id="savings"');
+  const quoteIdx = html.indexOf('id="quote-form"');
+  assert.ok(faqIdx > 0 && savingsIdx > faqIdx && quoteIdx > savingsIdx, '#savings must appear after #faq and before #quote-form');
 });
 
 test('all 16 real PNG screenshots, 4 MP4 videos, and 3 Cairo fonts exist and are non-empty', () => {

@@ -23,7 +23,7 @@
         </span>
         <span class="brand-mark__text">
           <span data-brand-short>النخبة ERP</span>
-          <small>نظام موارد ومبيعات مستقل</small>
+          <small>بواسطة <span data-company-name>Accurra</span> • نظام موارد ومبيعات مستقل</small>
         </span>
       </a>
 
@@ -139,40 +139,16 @@
       </div>
     </section>
 
-    <!-- 3. Core Value Pillars -->
+    <!-- 3. Core System Sections (Aligned 1-to-1 with Live System Tour Screens: ERP, CRM, Sales/FEFO, Finance, Field GPS, HR) -->
     <section class="section section--alt reveal" id="solutions">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow">لماذا تنتقل الشركات لنظام مملوك بالكامل؟</span>
+          <span class="eyebrow">أقسام النظام المدعومة حالياً في منصة واحدة</span>
           <h2 class="section-title">كل عمليات شركتك في مكان واحد منظم</h2>
-          <p class="section-subtitle">رقابة مالية وميدانية واضحة بدون فوضى الإكسيل أو أنظمة متفرقة.</p>
+          <p class="section-subtitle">استعرض الأقسام الفعلية التي يدعمها النظام (ERP، CRM، المبيعات والمخازن FEFO، المالية والمحاسبة GL، الزيارات GPS، والموارد البشرية HR) — واضغط على أي قسم لمعاينة شاشته الحقيقية مباشرة.</p>
         </div>
 
-        <div class="grid-4">
-          <article class="card">
-            <span class="card-step-label">01 • المبيعات والائتمان</span>
-            <h3>ضبط المديونيات وحد الائتمان</h3>
-            <p class="card-desc">حساب لحظي للمتبقي لكل فاتورة، تطبيق حد ائتمان العميل (تحذير أو منع)، ومنع تجاوز التحصيل لقيمة الفاتورة.</p>
-          </article>
-
-          <article class="card">
-            <span class="card-step-label">02 • الفريق الميداني</span>
-            <h3>متابعة المناديب بالـ GPS</h3>
-            <p class="card-desc">توثيق جغرافي لبداية ونهاية الزيارة، كشف العملاء غير المُزارين، وتقارير تغطية دقيقة لكل منطقة ومندوب.</p>
-          </article>
-
-          <article class="card">
-            <span class="card-step-label">03 • المخازن والعهد</span>
-            <h3>صرف FEFO وعهد المناديب</h3>
-            <p class="card-desc">صرف تلقائي للتشغيلات الأقرب انتهاءً للصلاحية، تحويلات فورية بين المخازن، وخزنة ومخزن عهدة لكل مندوب.</p>
-          </article>
-
-          <article class="card">
-            <span class="card-step-label">04 • المحاسبة والمرتبات</span>
-            <h3>المرتبات والقوائم المالية الـ 6</h3>
-            <p class="card-desc">ربط الحضور بالـ GPS والعمولات بمسير الرواتب، وترحيل محاسبي مباشر لميزان المراجعة والدخل والميزانية.</p>
-          </article>
-        </div>
+        <div id="solutions-modules-grid" class="grid-3"></div>
       </div>
     </section>
 
@@ -223,76 +199,8 @@
       </div>
     </section>
 
-    <!-- Clean Interactive 3-Year One-Time vs. Monthly SaaS Savings Calculator -->
-    <section class="section reveal" id="savings">
-      <div class="container">
-        <div class="savings-shell">
-          <div class="savings-grid">
-            <div>
-              <span class="eyebrow">حاسبة التوفير لـ 3 سنوات</span>
-              <h2 class="section-title" style="text-align:right;margin-bottom:10px;">
-                كم توفر شركتك بالتملك لمرة واحدة؟
-              </h2>
-              <p style="color:var(--slate-600);font-size:0.93rem;margin-bottom:18px;">
-                اختر عدد مستخدمي شركتك وقارن بين متوسط الاشتراكات الشهرية (25 دولار/مستخدم/شهرياً) وبين التملك لمرة واحدة لـ <strong>باقة التوزيع المتكاملة</strong>.
-              </p>
-
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <label for="saas-users-slider" style="font-weight:700;color:var(--slate-800);">عدد المستخدمين:</label>
-                <strong id="saas-users-display" style="font-size:1.15rem;color:var(--brand-primary);">30 مستخدم</strong>
-              </div>
-              <input id="saas-users-slider" class="range-slider" type="range" min="10" max="150" step="5" value="30" />
-              <div style="display:flex;justify-content:space-between;font-size:0.76rem;color:var(--slate-500);margin-bottom:18px;">
-                <span>10</span>
-                <span>50</span>
-                <span>100</span>
-                <span>150</span>
-              </div>
-
-              <div class="ownership-toggle-bar" style="margin-top:0;">
-                <button type="button" class="is-active" data-saas-ownership="deployed_only">النسخة التشغيلية (45,000 ج.م)</button>
-                <button type="button" data-saas-ownership="full_source">بالكود المصدري (95,000 ج.م)</button>
-              </div>
-            </div>
-
-            <div>
-              <div class="savings-bar-group">
-                <div>
-                  <div style="display:flex;justify-content:space-between;gap:10px;font-size:0.88rem;">
-                    <span style="color:var(--rose-700);font-weight:700;">اشتراكات SaaS شهرية (3 سنوات)</span>
-                    <strong id="saas-3yr-cost" style="color:var(--rose-700);">1,350,000 ج.م</strong>
-                  </div>
-                  <div class="savings-bar-track">
-                    <div id="saas-bar-fill" class="savings-bar-fill" style="width:100%;background:#e11d48;"></div>
-                  </div>
-                </div>
-
-                <div>
-                  <div style="display:flex;justify-content:space-between;gap:10px;font-size:0.88rem;">
-                    <span style="color:var(--brand-hover);font-weight:700;">التملك لمرة واحدة (مستخدمون غير محدودين)</span>
-                    <strong id="own-1time-cost" style="color:var(--brand-hover);">45,000 ج.م</strong>
-                  </div>
-                  <div class="savings-bar-track">
-                    <div id="own-bar-fill" class="savings-bar-fill" style="width:12%;background:var(--brand-primary);"></div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="savings-callout">
-                <div>
-                  <div style="font-size:0.82rem;color:var(--slate-600);">التوفير التقديري خلال 3 سنوات</div>
-                  <div id="saas-savings-amount" class="savings-callout__amount">1,305,000 ج.م</div>
-                </div>
-                <span id="saas-savings-pct" class="eyebrow" style="margin:0;">توفير 97%</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- 6. Interactive 5-Step Package & Live EGP Pricing Builder -->
-    <section class="section section--alt reveal" id="selector">
+    <section class="section reveal" id="selector">
       <div class="container">
         <div class="section-head">
           <span class="eyebrow">أداة تصميم الباقة والتسعير الفوري بالجنيه المصري</span>
@@ -313,13 +221,13 @@
               <div id="selector-q1" class="option-grid"></div>
             </div>
 
-            <div class="step-card">
+            <div id="selector-step-2" class="step-card step-card--scroll-target">
               <div class="step-card__head">
                 <div class="step-card__title-wrap">
                   <span class="step-num">2</span>
                   <h3>ما الوحدات التي تحتاجها شركتك؟</h3>
                 </div>
-                <span class="step-pill">ترابط ذكي تلقائي</span>
+                <span class="step-pill">الوحدات المطلوبة لنشاطك مرتّبة بالأعلى</span>
               </div>
               <div id="selector-q2" class="option-grid"></div>
               <div id="selector-dep-notice" class="dep-notice" role="status" aria-live="polite"></div>
@@ -356,8 +264,9 @@
                   <span class="step-num">5</span>
                   <h3>هل تحتاج خدمات تأسيس أو استضافة اختيارية؟</h3>
                 </div>
-                <span class="step-pill">منفصلة واختيارية</span>
+                <span class="step-pill step-pill--offer">عرض مجاني حتى نهاية يناير</span>
               </div>
+              <div id="january-offer-banner" class="offer-banner" role="note"></div>
               <div id="selector-q5" class="option-grid"></div>
             </div>
           </div>
@@ -458,28 +367,33 @@
     <section class="section section--alt reveal" id="services">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow">شفافية مالية كاملة</span>
+          <span class="eyebrow">شفافية مالية كاملة • عرض مجاني حتى نهاية يناير</span>
           <h2 class="section-title">خدمات التأسيس والخدمات السنوية الاختيارية المنفصلة</h2>
-          <p class="section-subtitle">يمكنك الاستضافة على سيرفر VPS الخاص بشركتك بـ 0 رسوم سنوية لنا، أو تفويضنا بإدارة الاستضافة والدعم باختيارك الكامل.</p>
+          <p class="section-subtitle">يمكنك الاستضافة على سيرفر VPS الخاص بشركتك بـ 0 رسوم سنوية لنا — وحتى نهاية شهر يناير، جميع خدمات التأسيس والاستضافة (السنة الأولى) والدعم مجانية بالكامل عند التعاقد!</p>
+        </div>
+
+        <div class="offer-banner offer-banner--wide" role="note" style="margin-bottom:24px;">
+          <strong>🎁 عرض خاص ساري حتى نهاية شهر يناير:</strong>
+          <span>احصل على نقل بيانات الإكسيل والتدريب والاستضافة والدومين (للسنة الأولى) والدعم الفني <strong>مجاناً بالكامل (0 ج.م)</strong> عند حجز باقتك قبل نهاية يناير.</span>
         </div>
 
         <div class="grid-2">
           <article class="card">
-            <span class="eyebrow">خدمات تأسيس لمرة واحدة</span>
-            <h3 style="font-size:1.2rem;margin-bottom:8px;">تُدفع مرة واحدة عند الإطلاق فقط</h3>
+            <span class="eyebrow">خدمات تأسيس لمرة واحدة • مجاناً حتى نهاية يناير</span>
+            <h3 style="font-size:1.2rem;margin-bottom:8px;">مشمولة مجاناً ضمن عرض نهاية يناير</h3>
             <ul class="check-list">
               <li><span class="check-dot">✓</span><span><strong>التثبيت وتخصيص الهوية البصرية (مشمول):</strong> الشعار، الألوان، العملة، وبادئة الفواتير.</span></li>
-              <li><span class="check-dot">✓</span><span><strong>استيراد بيانات الإكسيل (3,500 ج.م):</strong> ترحيل العملاء والمنتجات والموردين والأرصدة الافتتاحية بأمان.</span></li>
-              <li><span class="check-dot">✓</span><span><strong>التدريب العملي للفريق (4,000 ج.م):</strong> جلسات تدريبية حسب الأدوار الوظيفية + أدلة استخدام عربية.</span></li>
+              <li><span class="check-dot">✓</span><span><strong>استيراد بيانات الإكسيل (<s class="price-strike">3,500 ج.م</s> مجاناً حتى نهاية يناير):</strong> ترحيل العملاء والمنتجات والموردين والأرصدة الافتتاحية بأمان.</span></li>
+              <li><span class="check-dot">✓</span><span><strong>التدريب العملي للفريق (<s class="price-strike">4,000 ج.م</s> مجاناً حتى نهاية يناير):</strong> جلسات تدريبية حسب الأدوار الوظيفية + أدلة استخدام عربية.</span></li>
             </ul>
           </article>
 
           <article class="card">
-            <span class="eyebrow" style="background:var(--slate-100);border-color:var(--slate-300);color:var(--slate-700);">اختياري — يمكنك الاستضافة على سيرفرك الخاص بدون أي رسوم سنوية</span>
+            <span class="eyebrow" style="background:var(--slate-100);border-color:var(--slate-300);color:var(--slate-700);">اختياري — مجاناً للسنة الأولى حتى نهاية يناير</span>
             <h3 style="font-size:1.2rem;margin-bottom:8px;">خدمات اختيارية سنوية منفصلة تماماً</h3>
             <ul class="check-list">
-              <li><span class="check-dot">✓</span><span><strong>الاستضافة السحابية المدارة + الدومين + نسخ يومي:</strong> 6,000 ج.م/سنوياً (صغير) • 10,000 ج.م (متوسط) • 16,000 ج.م (كبير).</span></li>
-              <li><span class="check-dot">✓</span><span><strong>الدعم الفني SLA والتحديثات الأمنية السنوية:</strong> 8,000 ج.م/سنوياً (اختياري بالكامل).</span></li>
+              <li><span class="check-dot">✓</span><span><strong>الاستضافة السحابية المدارة + الدومين + نسخ يومي:</strong> <s class="price-strike">6,000–16,000 ج.م</s> <strong>مجاناً للسنة الأولى حتى نهاية يناير</strong>.</span></li>
+              <li><span class="check-dot">✓</span><span><strong>الدعم الفني SLA والتحديثات الأمنية السنوية:</strong> <s class="price-strike">8,000 ج.م</s> <strong>مجاناً للسنة الأولى حتى نهاية يناير</strong>.</span></li>
               <li><span class="check-dot">✓</span><span><strong>الاستضافة الذاتية على VPS شركتك:</strong> 0 ج.م/سنوياً لنا مع تسليم ملفات Docker و Ubuntu جاهزة.</span></li>
             </ul>
           </article>
@@ -650,8 +564,76 @@
       </div>
     </section>
 
-    <!-- 14. Pre-Filled Quote Request Form + WhatsApp CTA -->
-    <section class="section reveal" id="quote-form">
+    <!-- 14. Realistic 3-Year One-Time vs. Monthly SaaS Savings Calculator (Positioned Near End of Page) -->
+    <section class="section reveal" id="savings">
+      <div class="container">
+        <div class="savings-shell">
+          <div class="savings-grid">
+            <div>
+              <span class="eyebrow">حاسبة التوفير الواقعية لـ 3 سنوات</span>
+              <h2 class="section-title" style="text-align:right;margin-bottom:10px;">
+                كم توفر شركتك بالتملك لمرة واحدة؟
+              </h2>
+              <p style="color:var(--slate-600);font-size:0.93rem;margin-bottom:18px;">
+                اختر عدد مستخدمي شركتك وقارن بين متوسط اشتراكات أنظمة SaaS الواقعية في السوق المصري (<strong>200 ج.م / مستخدم / شهرياً</strong>) وبين التملك لمرة واحدة لـ <strong>باقة التوزيع المتكاملة</strong> بدون رسوم مستخدمين.
+              </p>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <label for="saas-users-slider" style="font-weight:700;color:var(--slate-800);">عدد المستخدمين:</label>
+                <strong id="saas-users-display" style="font-size:1.15rem;color:var(--brand-primary);">15 مستخدم</strong>
+              </div>
+              <input id="saas-users-slider" class="range-slider" type="range" min="5" max="80" step="5" value="15" />
+              <div style="display:flex;justify-content:space-between;font-size:0.76rem;color:var(--slate-500);margin-bottom:18px;">
+                <span>5</span>
+                <span>25</span>
+                <span>50</span>
+                <span>80</span>
+              </div>
+
+              <div class="ownership-toggle-bar" style="margin-top:0;">
+                <button type="button" class="is-active" data-saas-ownership="deployed_only">النسخة التشغيلية (45,000 ج.م)</button>
+                <button type="button" data-saas-ownership="full_source">بالكود المصدري (95,000 ج.م)</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="savings-bar-group">
+                <div>
+                  <div style="display:flex;justify-content:space-between;gap:10px;font-size:0.88rem;">
+                    <span style="color:var(--rose-700);font-weight:700;">اشتراكات SaaS شهرية (3 سنوات)</span>
+                    <strong id="saas-3yr-cost" style="color:var(--rose-700);">108,000 ج.م</strong>
+                  </div>
+                  <div class="savings-bar-track">
+                    <div id="saas-bar-fill" class="savings-bar-fill" style="width:100%;background:#e11d48;"></div>
+                  </div>
+                </div>
+
+                <div>
+                  <div style="display:flex;justify-content:space-between;gap:10px;font-size:0.88rem;">
+                    <span style="color:var(--brand-hover);font-weight:700;">التملك لمرة واحدة (مستخدمون غير محدودين)</span>
+                    <strong id="own-1time-cost" style="color:var(--brand-hover);">45,000 ج.م</strong>
+                  </div>
+                  <div class="savings-bar-track">
+                    <div id="own-bar-fill" class="savings-bar-fill" style="width:42%;background:var(--brand-primary);"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="savings-callout">
+                <div>
+                  <div style="font-size:0.82rem;color:var(--slate-600);">التوفير التقديري خلال 3 سنوات</div>
+                  <div id="saas-savings-amount" class="savings-callout__amount">63,000 ج.م</div>
+                </div>
+                <span id="saas-savings-pct" class="eyebrow" style="margin:0;">توفير 58%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 15. Pre-Filled Quote Request Form + WhatsApp & Direct Call CTAs -->
+    <section class="section section--alt reveal" id="quote-form">
       <div class="container">
         <div class="section-head">
           <span class="eyebrow">احجز عرضاً مباشراً أو اطلب عرض سعر رسمي</span>
@@ -670,10 +652,13 @@
             </ul>
             <div style="margin-top:22px;padding-top:18px;border-top:1px solid rgba(148,163,184,0.22);display:flex;flex-direction:column;gap:10px;">
               <a id="quote-direct-whatsapp" href="#" target="_blank" rel="noopener" class="btn btn--whatsapp btn--block">
-                أرسل مواصفاتك مباشرة عبر واتساب
+                أرسل مواصفاتك عبر واتساب (<span dir="ltr" data-contact-whatsapp>+20 109 955 0909</span>)
+              </a>
+              <a data-contact-phone-link href="tel:+201026004642" class="btn btn--secondary btn--block" style="background:rgba(255,255,255,0.08);color:#f8fafc;border-color:rgba(148,163,184,0.35);">
+                اتصال مباشر: <span dir="ltr" data-contact-phone>+20 102 600 4642</span>
               </a>
               <p style="font-size:0.84rem;color:var(--slate-300);text-align:center;">
-                البريد التجاري: <a data-contact-email href="mailto:sales@example.com" style="color:#5eead4;font-weight:700;">sales@example.com</a>
+                مقدم من شركة <strong data-company-name style="color:#ffffff;">Accurra</strong> • البريد: <a data-contact-email href="mailto:sales@accurra.com" style="color:#5eead4;font-weight:700;">sales@accurra.com</a>
               </p>
             </div>
           </div>
@@ -729,7 +714,14 @@
         </span>
         <span data-brand-short>النخبة ERP</span>
       </div>
-      <div>© <span data-copyright-year>2026</span> <span data-brand-short>النخبة ERP</span> — تثبيت مستقل بالكامل • تملك لمرة واحدة بدون اشتراكات شهرية.</div>
+      <div>
+        © <span data-copyright-year>2027</span> <strong data-company-name style="color:#ffffff;">Accurra</strong> — <span data-brand-short>النخبة ERP</span> • تثبيت مستقل بالكامل • تملك لمرة واحدة بدون اشتراكات شهرية.
+        <div class="footer-contact-line">
+          <span>اتصال: <a data-contact-phone-link href="tel:+201026004642" dir="ltr" style="color:#5eead4;font-weight:700;" data-contact-phone>+20 102 600 4642</a></span>
+          <span>•</span>
+          <span>واتساب: <a data-contact-whatsapp-link href="https://wa.me/201099550909" target="_blank" rel="noopener" dir="ltr" style="color:#86efac;font-weight:700;" data-contact-whatsapp>+20 109 955 0909</a></span>
+        </div>
+      </div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;">
         <a href="#live-tour">جولة النظام</a>
         <a href="#packages">الباقات والأسعار</a>

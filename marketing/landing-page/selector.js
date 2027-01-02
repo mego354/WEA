@@ -403,8 +403,12 @@ export function calculatePricingEstimate(state, config) {
       mode: 'quote_only',
       licenseTotal: null,
       setupServicesTotal: null,
+      setupServicesOriginalTotal: null,
       oneTimeTotal: null,
       annualOptionalTotal: null,
+      annualOptionalOriginalTotal: null,
+      januaryOfferActive: false,
+      offerSavingsTotal: 0,
       currency: (config && (config.currencySymbol || config.currencyLabel)) || 'ج.م',
       note: 'يُحدَّد السعر بعرض سعر مخصص لمرة واحدة بدون اشتراكات شهرية متكررة.',
     };
@@ -414,6 +418,14 @@ export function calculatePricingEstimate(state, config) {
   const matched = matchCommercialPackage(resolvedModules);
   const ownership = state.ownership === 'full_source' ? 'full_source' : 'deployed_only';
   const sizeKey = state.teamSize || 'medium';
+  const fullSuiteCap =
+    pricing.PACKAGE_TIERS &&
+    pricing.PACKAGE_TIERS.complete_erp &&
+    typeof pricing.PACKAGE_TIERS.complete_erp[ownership] === 'number'
+      ? pricing.PACKAGE_TIERS.complete_erp[ownership]
+      : ownership === 'full_source'
+        ? 115000
+        : 55000;
 
   let licenseTotal = 0;
   let usedPackageTier = false;
@@ -432,60 +444,89 @@ export function calculatePricingEstimate(state, config) {
       .filter((m) => m !== 'core')
       .reduce((acc, m) => acc + Number((pricing.P_MOD && pricing.P_MOD[m]) || 0), 0);
     const coreBase = Number(pricing.P_CORE || 0);
-    licenseTotal = Math.round((coreBase + modulesSum * (1 - discount)) * sourceMult);
+    licenseTotal = Math.min(
+      fullSuiteCap,
+      Math.round((coreBase + modulesSum * (1 - discount)) * sourceMult)
+    );
   }
 
   const services = new Set(state.services || []);
-  let setupServicesTotal = Number(
+  let setupServicesOriginalTotal = Number(
     (pricing.S_SETUP && pricing.S_SETUP.installation && pricing.S_SETUP.installation[sizeKey]) || 0
   );
   if (services.has('excel_migration')) {
-    setupServicesTotal += Number(
+    setupServicesOriginalTotal += Number(
       (pricing.S_SETUP && pricing.S_SETUP.excel_migration && pricing.S_SETUP.excel_migration[sizeKey]) || 0
     );
   }
   if (services.has('training')) {
-    setupServicesTotal += Number(
+    setupServicesOriginalTotal += Number(
       (pricing.S_SETUP && pricing.S_SETUP.training && pricing.S_SETUP.training[sizeKey]) || 0
     );
   }
 
-  let annualOptionalTotal = 0;
+  let annualOptionalOriginalTotal = 0;
   if (services.has('hosting_domain')) {
-    annualOptionalTotal += Number(
+    annualOptionalOriginalTotal += Number(
       (pricing.R_ANNUAL && pricing.R_ANNUAL.hosting_domain && pricing.R_ANNUAL.hosting_domain[sizeKey]) || 0
     );
   }
   if (services.has('annual_support')) {
-    annualOptionalTotal += Number(
+    annualOptionalOriginalTotal += Number(
       (pricing.R_ANNUAL && pricing.R_ANNUAL.annual_support && pricing.R_ANNUAL.annual_support[sizeKey]) || 0
     );
   }
+
+  const janOffer = pricing.januaryOffer && pricing.januaryOffer.enabled ? pricing.januaryOffer : null;
+  const setupServicesTotal =
+    janOffer && janOffer.waivesOneTimeSetup !== false ? 0 : Math.round(setupServicesOriginalTotal);
+  const annualOptionalTotal =
+    janOffer && janOffer.waivesAnnualOptionalFirstYear !== false
+      ? 0
+      : Math.round(annualOptionalOriginalTotal);
+  const offerSavingsTotal = Math.max(
+    0,
+    Math.round(setupServicesOriginalTotal - setupServicesTotal) +
+      Math.round(annualOptionalOriginalTotal - annualOptionalTotal)
+  );
 
   return {
     mode: 'live_egp',
     usedPackageTier,
     licenseTotal: Math.round(licenseTotal),
+    setupServicesOriginalTotal: Math.round(setupServicesOriginalTotal),
     setupServicesTotal: Math.round(setupServicesTotal),
     oneTimeTotal: Math.round(licenseTotal + setupServicesTotal),
+    annualOptionalOriginalTotal: Math.round(annualOptionalOriginalTotal),
     annualOptionalTotal: Math.round(annualOptionalTotal),
+    januaryOfferActive: Boolean(janOffer),
+    offerSavingsTotal,
     currency: (config && (config.currencySymbol || config.currencyLabel)) || 'ج.م',
-    note: 'أسعار شفافة بالجنيه المصري — تُفصل الخدمات السنوية الاختيارية تماماً عن ترخيص التملك لمرة واحدة.',
+    note: janOffer
+      ? 'عرض خاص حتى نهاية يناير: جميع خدمات التأسيس والاستضافة والدعم الاختيارية مجانية بالكامل.'
+      : 'أسعار شفافة بالجنيه المصري — تُفصل الخدمات السنوية الاختيارية تماماً عن ترخيص التملك لمرة واحدة.',
   };
 }
 
 /**
- * Interactive 3-Year One-Time Ownership vs. Monthly Per-Seat SaaS Savings Calculator.
+ * Interactive 3-Year One-Time Ownership vs. Realistic Monthly Per-Seat SaaS Savings Calculator.
  */
 export function calculateSaasSavings(usersCount, packageKey = 'complete_distribution', ownership = 'deployed_only', config = null) {
   const cmp = (config && config.saasComparison) || {};
   const years = Number(cmp.years || 3);
-  const monthlyPerUserUsd = Number(cmp.typicalMonthlyPerUserUsd || 25);
   const usdRate = Number(cmp.usdToEgpRate || 50);
-  const clampedUsers = Math.max(Number(cmp.minUsers || 10), Math.min(Number(cmp.maxUsers || 150), Number(usersCount || 30)));
+  const monthlyPerUserEgp =
+    typeof cmp.typicalMonthlyPerUserEgp === 'number'
+      ? Number(cmp.typicalMonthlyPerUserEgp)
+      : Math.round(Number(cmp.typicalMonthlyPerUserUsd || 4) * usdRate);
+  const monthlyPerUserUsd = Math.round((monthlyPerUserEgp / Math.max(1, usdRate)) * 10) / 10;
+  const clampedUsers = Math.max(
+    Number(cmp.minUsers || 5),
+    Math.min(Number(cmp.maxUsers || 80), Number(usersCount || 15))
+  );
 
-  const saasTotalUsd = clampedUsers * monthlyPerUserUsd * 12 * years;
-  const saasTotalEgp = Math.round(saasTotalUsd * usdRate);
+  const saasTotalEgp = Math.round(clampedUsers * monthlyPerUserEgp * 12 * years);
+  const saasTotalUsd = Math.round(saasTotalEgp / Math.max(1, usdRate));
 
   const oneTimeCost =
     getPackagePrice(packageKey, ownership, config) || (ownership === 'full_source' ? 95000 : 45000);
@@ -495,6 +536,7 @@ export function calculateSaasSavings(usersCount, packageKey = 'complete_distribu
   return {
     users: clampedUsers,
     years,
+    monthlyPerUserEgp,
     monthlyPerUserUsd,
     saasTotalUsd,
     saasTotalEgp,
@@ -547,9 +589,26 @@ export function evaluateSelection(rawState, config) {
   };
 }
 
+export function getSortedModuleKeysForIndustry(industryKey, selectedModules = [], autoIncludedModules = []) {
+  const industry = INDUSTRY_OPTIONS.find((i) => i.key === industryKey) || INDUSTRY_OPTIONS[0];
+  const recommendedSet = new Set(industry.defaultModules || []);
+  const selectedSet = new Set(selectedModules || []);
+  const autoSet = new Set(autoIncludedModules || []);
+  const allKeys = Object.keys(MODULE_CATALOG).filter((k) => k !== 'core');
+
+  // Dynamic sort: industry-recommended modules on top, then any user/auto-selected modules, then optional modules
+  const rank = (k) => {
+    if (recommendedSet.has(k)) return 0;
+    if (selectedSet.has(k) || autoSet.has(k)) return 1;
+    return 2;
+  };
+  return [...allKeys].sort((a, b) => rank(a) - rank(b));
+}
+
 export function buildQuoteSummaryText(rawState, config) {
   const ev = evaluateSelection(rawState, config);
   const brand = (config && config.brandShortName) || (config && config.brandName) || 'النخبة ERP';
+  const company = (config && config.companyName) ? ` (${config.companyName})` : '';
   const moduleLabels = ev.resolvedModules
     .filter((k) => k !== 'core')
     .map((k) => MODULE_CATALOG[k].shortLabel)
@@ -562,7 +621,7 @@ export function buildQuoteSummaryText(rawState, config) {
     : 'استضافة ذاتية على سيرفر العميل (0 رسوم سنوية)';
 
   const lines = [
-    `مرحباً، أرغب في الحصول على عرض سعر رسمي لـ ${brand} بالمواصفات التالية:`,
+    `مرحباً، أرغب في الحصول على عرض سعر رسمي لنظام ${brand}${company} بالمواصفات التالية:`,
     `• نوع النشاط: ${ev.industry.label}`,
     `• الباقة المقترحة: ${ev.matchedPackage.packageName}`,
     `• الوحدات المشمولة: النواة الأساسية (276 صلاحية) + ${moduleLabels}`,
@@ -576,9 +635,18 @@ export function buildQuoteSummaryText(rawState, config) {
     lines.push(
       `• إجمالي التملك والتأسيس (مرة واحدة): ${formatEgp(ev.estimate.oneTimeTotal, ev.estimate.currency)}`
     );
+    if (ev.estimate.januaryOfferActive && ev.estimate.offerSavingsTotal > 0) {
+      lines.push(
+        `• عرض حتى نهاية يناير: جميع خدمات التأسيس والاستضافة والدعم المختارة مجانية بالكامل (توفير ${formatEgp(ev.estimate.offerSavingsTotal, ev.estimate.currency)})`
+      );
+    }
     if (ev.estimate.annualOptionalTotal > 0) {
       lines.push(
         `• الخدمات الاختيارية السنوية (منفصلة): ${formatEgp(ev.estimate.annualOptionalTotal, ev.estimate.currency)} / سنوياً`
+      );
+    } else if (ev.estimate.januaryOfferActive && ev.annualServices.length > 0) {
+      lines.push(
+        `• الخدمات الاختيارية السنوية (عرض نهاية يناير): 0 ج.م للسنة الأولى (بدلاً من ${formatEgp(ev.estimate.annualOptionalOriginalTotal, ev.estimate.currency)})`
       );
     } else {
       lines.push('• الرسوم السنوية الاختيارية: 0 ج.م (استضافة ذاتية على سيرفر الشركة)');
