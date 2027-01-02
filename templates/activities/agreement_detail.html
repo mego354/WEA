@@ -140,7 +140,7 @@
                         {% for cr in contact_rows %}
                         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-0.5">
                             <div class="flex items-center justify-between gap-2">
-                                {% if cr.in_scope %}
+                                {% if cr.can_view_contact %}
                                 <a href="{% url 'contact_detail' cr.id %}" class="font-bold text-slate-900 hover:text-[#27bebe] truncate">{{ cr.name }}</a>
                                 {% else %}
                                 <span class="font-bold text-slate-900 truncate">{{ cr.name }}</span>

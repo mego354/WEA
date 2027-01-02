@@ -330,8 +330,10 @@
                 {% url 'catalog_products_search_api' as agreements_prod_search_url %}
                 {% include 'components/choice_multiselect.html' with component_id='agreements_product' field_name='product' label='المنتج (اختيار متعدد)' search_url=agreements_prod_search_url selected_items=selected_product_items selected_values=selected_product_ids placeholder='ابحث عن منتج...' %}
 
-                {% url 'customers_search_api' as agreements_cust_search_url %}
+                {% url 'customers_search_api' as agreements_cust_search_base %}
+                {% with agreements_cust_search_url=agreements_cust_search_base|add:"?is_customer=1" %}
                 {% include 'components/choice_multiselect.html' with component_id='agreements_customer' field_name='customer' label='العميل (اختيار متعدد)' search_url=agreements_cust_search_url selected_items=selected_customer_items selected_values=selected_customer_ids placeholder='ابحث عن العميل...' %}
+                {% endwith %}
 
                 {% if can_filter_creator %}
                 {% include 'components/choice_multiselect.html' with component_id='agreements_creator' field_name='creator' label='المسؤول (اختيار متعدد)' options=creator_options selected_items=selected_creator_items selected_values=selected_creators placeholder='اختر المسؤول...' %}

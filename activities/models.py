@@ -87,6 +87,14 @@ class AgreementFieldSetting(models.Model):
         if not self.is_enabled:
             self.is_required = False
 
+    def save(self, *args, **kwargs):
+        if self.is_core:
+            self.is_enabled = True
+            self.is_required = True
+        elif not self.is_enabled:
+            self.is_required = False
+        super().save(*args, **kwargs)
+
 
 class Agreement(models.Model):
     STATUS_CHOICES = [
@@ -190,12 +198,14 @@ class Agreement(models.Model):
 
     @property
     def position_display_label(self):
+        if self.position_label_snapshot:
+            return self.position_label_snapshot
         if self.position_id:
             try:
                 return self.position.name
             except Exception:
                 pass
-        return self.position_label_snapshot or ''
+        return ''
 
     @property
     def status_display_ar(self):
@@ -257,6 +267,13 @@ class AgreementProductItem(models.Model):
 
     def __str__(self):
         return f"{self.display_product_name} × {int(self.quantity)}"
+
+    def clean(self):
+        super().clean()
+        if self.quantity is None or self.quantity <= Decimal('0'):
+            raise ValidationError({'quantity': 'يجب إدخال كمية صحيحة موجبة (1 فأكثر).'})
+        if self.quantity != self.quantity.to_integral_value():
+            raise ValidationError({'quantity': 'الكمية يجب أن تكون رقماً صحيحاً بدون كسور عشرية.'})
 
     @property
     def display_product_name(self):

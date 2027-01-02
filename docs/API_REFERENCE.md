@@ -783,7 +783,7 @@ All upgraded list, report, dashboard, AJAX, and export endpoints accept any of t
 ### 10.2 Reusable Catalog Product Search API (`catalog/views.py`)
 - `GET /catalog/api/search/?q=<text>&limit=<N>` (`catalog_products_search_api`)
   - **Permissions**: `@require_permission(['catalog:products/list', 'catalog:products/view', 'activities:agreements/create', 'activities:agreements/edit', 'activities:agreements/list', 'sales:orders/create', 'purchases:orders/create', 'inventory:memos/manage'])`.
-  - **Behavior**: Arabic-normalized search (`filter_by_arabic_search`) across `name`, `sku_code`, `barcode`, `generic_name`, `category__name` strictly over `is_active=True` products. Never exposes `default_purchase_cost`.
+  - **Behavior**: Arabic-normalized search (`filter_by_arabic_search`) across `name`, `sku_code`, `barcode`, `category__name` strictly over `is_active=True` products. Never exposes `default_purchase_cost`.
   - **Response (`200 OK`)**:
     ```json
     {

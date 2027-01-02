@@ -482,3 +482,172 @@ class AgreementsV2SettingsAndPdfTests(TestCase):
         self.assertIn('After 50% ROI', flat)
         self.assertIn('بانادول إكسترا', flat)
         self.assertIn('صيدلية النصر الأولى', flat)
+
+    def test_phase3_security_idor_fail_closed_privacy_snapshots_dashboard_and_legacy_records(self):
+        """
+        Phase 3 independent review regression suite covering:
+        1. HTTP 400 form reconstruction must NEVER leak out-of-scope contact names/codes (IDOR).
+        2. `?customer=<out_of_scope_id>` filter fails closed (no co-client probing).
+        3. `/contacts/api/search/?is_customer=1` excludes supplier-only contacts (100% picker parity).
+        4. `agreement_detail` gates contact links on `contacts:contacts/view` + in-scope.
+        5. Product & position snapshots remain immutable across edits + retained inactive products editable.
+        6. Finance Dashboard aggregates multi-client agreements ONCE (no M2M double-count) & redacts out-of-scope area.
+        7. Notification `_extract_target_areas` includes secondary `related_contacts` areas.
+        8. Model guards: `AgreementFieldSetting.save()` core lock & `AgreementProductItem.clean()` whole-number rule.
+        9. Legacy pre-Phase 2 agreement (empty position/products/description) renders Detail & PDF cleanly.
+        """
+        from django.core.exceptions import ValidationError
+        from accounting.dashboard_service import FinancialDashboardService
+        from notifications.services import _extract_target_main_area_ids
+
+        # 1. IDOR contact enumeration check on forged HTTP 400 POST
+        self.client.force_login(self.rep_nasr)
+        res_400 = self.client.post(reverse('agreement_create'), {
+            'related_contacts': [self.c_giza.pk],
+            'title': '',  # force validation failure
+            'type': self.agr_type.pk,
+            'position': self.pos_advance.pk,
+            'amount': '1000.00',
+            'date': '2027-01-02',
+            'product_id[]': [self.prod_1.pk],
+            'product_qty[]': ['5'],
+            'description': 'اختبار',
+        })
+        self.assertEqual(res_400.status_code, 400)
+        self.assertNotContains(res_400, self.c_giza.name, status_code=400)
+        self.assertNotContains(res_400, self.c_giza.code, status_code=400)
+
+        # 2. Picker parity: supplier-only contact excluded when ?is_customer=1
+        sup_only = Contact.objects.create(
+            name='مورد غير عميل نصر', code='SUP-ONLY-1', is_customer=False, is_supplier=True,
+            status='customer', area=self.cairo, brick=self.nasr,
+        )
+        res_pick = self.client.get(reverse('customers_search_api'), {'q': 'مورد', 'is_customer': '1'})
+        self.assertEqual(res_pick.status_code, 200)
+        self.assertNotIn(sup_only.pk, [r['id'] for r in res_pick.json()['results']])
+
+        # 3. Create agreement, rename & deactivate prod_1, rename position -> edit preserves snapshots!
+        ok = self.client.post(reverse('agreement_create'), {
+            'related_contacts': [self.c_nasr_1.pk],
+            'title': 'اتفاقية لقطات تاريخية',
+            'type': self.agr_type.pk,
+            'position': self.pos_advance.pk,
+            'amount': '8000.00',
+            'date': '2027-01-02',
+            'product_id[]': [self.prod_1.pk],
+            'product_qty[]': ['10'],
+            'description': 'تفاصيل أصلية.',
+        })
+        self.assertEqual(ok.status_code, 302)
+        ag_snap = Agreement.objects.get(title='اتفاقية لقطات تاريخية')
+
+        # Rep lacks `contacts:contacts/view` -> detail shows client name as plain text, NO contact_detail link!
+        res_rep_det = self.client.get(reverse('agreement_detail', args=[ag_snap.pk]))
+        self.assertEqual(res_rep_det.status_code, 200)
+        self.assertContains(res_rep_det, self.c_nasr_1.name)
+        self.assertNotContains(res_rep_det, reverse('contact_detail', args=[self.c_nasr_1.pk]))
+
+        # Rename & deactivate prod_1, rename pos_advance
+        self.prod_1.name = 'بانادول اسم جديد'
+        self.prod_1.is_active = False
+        self.prod_1.save(update_fields=['name', 'is_active'])
+        self.pos_advance.name = 'In advance (renamed)'
+        self.pos_advance.save(update_fields=['name'])
+
+        # Edit agreement keeping retained inactive prod_1 (updated qty=15) & same position
+        res_edit_snap = self.client.post(reverse('agreement_edit', args=[ag_snap.pk]), {
+            'related_contacts': [self.c_nasr_1.pk],
+            'title': 'اتفاقية لقطات تاريخية - معدلة',
+            'type': self.agr_type.pk,
+            'position': self.pos_advance.pk,
+            'amount': '8500.00',
+            'date': '2027-01-02',
+            'product_id[]': [self.prod_1.pk],
+            'product_qty[]': ['15'],
+            'description': 'تفاصيل معدلة.',
+        })
+        self.assertEqual(res_edit_snap.status_code, 302)
+        ag_snap.refresh_from_db()
+        item_snap = AgreementProductItem.objects.get(agreement=ag_snap, product=self.prod_1)
+        self.assertEqual(item_snap.quantity, Decimal('15.00'))
+        self.assertEqual(item_snap.product_name_snapshot, 'بانادول إكسترا')
+        self.assertEqual(ag_snap.position_display_label, 'In advance')
+
+        # 4. Multi-client Cairo+Giza agreement: fail-closed ?customer= filter, Finance Dashboard non-double-count + privacy, notification areas
+        ag_multi = Agreement.objects.create(
+            title='اتفاقية متعددة للمراجعة',
+            type=self.agr_type,
+            position=self.pos_50,
+            position_label_snapshot=self.pos_50.name,
+            amount=Decimal('25000.00'),
+            date=date(2027, 1, 2),
+            customer=self.c_giza,  # primary is out-of-scope Giza!
+            description='تفاصيل متعددة.',
+            status='done',
+            created_by=self.superadmin,
+            approved_by=self.superadmin,
+        )
+        ag_multi.related_contacts.set([self.c_giza, self.c_nasr_1, self.c_nasr_2])
+
+        # Fail-closed ?customer=<giza_id> for Cairo Manager
+        self.client.force_login(self.cairo_mgr)
+        res_probe = self.client.get(reverse('agreements_list'), {'customer': self.c_giza.pk})
+        self.assertEqual(res_probe.status_code, 200)
+        self.assertEqual(len(res_probe.context['agreements']), 0)
+
+        # Finance Dashboard: superadmin & Cairo manager (with dashboard perm) must NOT double-count 25,000 -> 50,000/75,000
+        from django.test import RequestFactory
+        rf = RequestFactory()
+        req_super = rf.get('/finance/dashboard/', {'date_from': '2027-01-01', 'date_to': '2027-01-31', 'preset': 'custom', 'source': 'agreements'})
+        req_super.user = self.superadmin
+        dash_super = FinancialDashboardService.get_dashboard_data(req_super)
+        self.assertEqual(dash_super['kpis']['agreements_total'], Decimal('25000.00'))
+
+        # Grant Cairo manager dashboard view to verify Q6 privacy redaction (primary is Giza, in-scope is Cairo!)
+        dash_perm = Permission.objects.filter(codename__in=['module:accounting', 'accounting:dashboard/view'])
+        self.mgr_role.permissions.add(*dash_perm)
+        req_mgr = rf.get('/finance/dashboard/', {'date_from': '2027-01-01', 'date_to': '2027-01-31', 'preset': 'custom', 'source': 'agreements'})
+        req_mgr.user = self.cairo_mgr
+        dash_mgr = FinancialDashboardService.get_dashboard_data(req_mgr)
+        self.assertEqual(dash_mgr['kpis']['agreements_total'], Decimal('25000.00'))
+        ag_rows = [r for r in dash_mgr['unified_rows'] if r['source'] == 'agreements']
+        self.assertEqual(len(ag_rows), 1)
+        self.assertNotIn('الجيزة', ag_rows[0]['location'])
+        self.assertIn('القاهرة', ag_rows[0]['location'])
+
+        # Notification territorial main areas include both Giza AND Cairo
+        area_ids = _extract_target_main_area_ids(ag_multi)
+        self.assertIn(self.giza.pk, area_ids)
+        self.assertIn(self.cairo.pk, area_ids)
+
+        # 5. Model guards: AgreementFieldSetting core lock & AgreementProductItem whole-number validation
+        fs_title = AgreementFieldSetting.objects.get(field_key='title')
+        fs_title.is_enabled = False
+        fs_title.is_required = False
+        fs_title.save()
+        fs_title.refresh_from_db()
+        self.assertTrue(fs_title.is_enabled)
+        self.assertTrue(fs_title.is_required)
+
+        bad_item = AgreementProductItem(agreement=ag_multi, product=self.prod_2, quantity=Decimal('2.50'))
+        with self.assertRaises(ValidationError):
+            bad_item.clean()
+
+        # 6. Legacy pre-Phase 2 agreement (empty position, products, description, no M2M) renders Detail & PDF cleanly
+        ag_legacy = Agreement.objects.create(
+            title='اتفاقية قديمة قبل التحديث',
+            type=self.agr_type,
+            position=None,
+            position_label_snapshot='',
+            amount=Decimal('1500.00'),
+            date=date(2026, 6, 1),
+            customer=self.c_nasr_1,
+            description='',
+            status='done',
+            created_by=self.superadmin,
+        )
+        self.client.force_login(self.superadmin)
+        self.assertEqual(self.client.get(reverse('agreement_detail', args=[ag_legacy.pk])).status_code, 200)
+        res_leg_pdf = self.client.get(reverse('agreement_pdf', args=[ag_legacy.pk]))
+        self.assertEqual(res_leg_pdf.status_code, 200)
+        self.assertTrue(res_leg_pdf.content.startswith(b'%PDF-'))

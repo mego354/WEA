@@ -373,6 +373,18 @@ function submitAgreementPdf(download) {
     window.open(window._activeAgreementPdfUrl + '?' + params.toString(), '_blank');
     closeAgreementPdfModal();
 }
+
+if (!window._erpPdfModalsEscBound) {
+    window._erpPdfModalsEscBound = true;
+    document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape') return;
+        closeOrderPdfModal();
+        closeStatementPdfModal();
+        closeCollectionPdfModal();
+        closePayrollPdfModal();
+        closeAgreementPdfModal();
+    });
+}
 </script>
 
 <!-- Reusable Payroll Run PDF Modal -->

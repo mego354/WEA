@@ -40,7 +40,7 @@ def catalog_products_search_api(request):
     if sellable_only:
         qs = qs.filter(sellable=True)
     if q:
-        qs = filter_by_arabic_search(qs, ['name', 'sku_code', 'barcode'], q, raw_fields=['sku_code', 'barcode'])
+        qs = filter_by_arabic_search(qs, ['name', 'sku_code', 'barcode', 'category__name'], q, raw_fields=['sku_code', 'barcode'])
     qs = qs.order_by('name')
 
     results = []

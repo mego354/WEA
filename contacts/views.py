@@ -3080,6 +3080,13 @@ def customers_search_api(request):
         qs = Contact.objects.filter(status='customer')
     else:
         qs = Contact.objects.exclude(status='inactive')
+    is_customer_raw = (
+        request.GET.get('is_customer')
+        or request.POST.get('is_customer')
+        or ''
+    ).strip().lower()
+    if is_customer_raw in ('1', 'true', 'yes', 'on'):
+        qs = qs.filter(is_customer=True)
     qs = qs.select_related('area', 'brick', 'area__parent', 'created_by')\
         .prefetch_related('addresses__area', 'addresses__brick')
 

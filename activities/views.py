@@ -236,18 +236,21 @@ def _apply_agreements_list_filters(request, qs):
     selected_customer_ids = parse_multi_int(request.GET, 'customer')
     selected_customer_items = []
     if selected_customer_ids:
-        qs = qs.filter(
-            Q(customer_id__in=selected_customer_ids) | Q(related_contacts__id__in=selected_customer_ids)
-        ).distinct()
-        scoped_cust_map = {
-            c.id: c
-            for c in get_scoped_queryset(Contact.objects.filter(id__in=selected_customer_ids), request.user, 'contact')
-        }
-        for cid in selected_customer_ids:
-            c_obj = scoped_cust_map.get(cid)
-            lbl = c_obj.name if c_obj else str(cid)
-            selected_customer_items.append({'value': str(cid), 'label': lbl})
-            active_filters.append({'label': 'العميل', 'value': lbl, 'param': 'customer', 'remove_value': str(cid)})
+        eligible_cust_qs = AgreementService.get_eligible_contacts_qs(request.user).filter(id__in=selected_customer_ids)
+        view_cust_qs = get_scoped_queryset(Contact.objects.filter(id__in=selected_customer_ids), request.user, 'contact', 'view')
+        scoped_cust_map = {c.id: c for c in (eligible_cust_qs | view_cust_qs).distinct()}
+        authorized_ids = [cid for cid in selected_customer_ids if cid in scoped_cust_map]
+        if len(authorized_ids) != len(selected_customer_ids):
+            # Fail closed on out-of-scope customer filter IDs (prevents co-client probing)
+            qs = qs.none()
+        else:
+            qs = qs.filter(
+                Q(customer_id__in=authorized_ids) | Q(related_contacts__id__in=authorized_ids)
+            ).distinct()
+        for cid in authorized_ids:
+            c_obj = scoped_cust_map[cid]
+            selected_customer_items.append({'value': str(cid), 'label': c_obj.name})
+            active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer', 'remove_value': str(cid)})
 
     visible_users_qs = get_visible_assignees_queryset(request.user, 'activities')
     raw_creator_ids = parse_multi_int(request.GET, 'creator')
@@ -345,8 +348,12 @@ def _apply_agreements_list_filters(request, qs):
     }
 
 
-def _reconstruct_agreement_form_selections(post_data, agreement=None):
-    """Preserve selected contacts & product+quantity rows on edit or HTTP 400 validation failure."""
+def _reconstruct_agreement_form_selections(post_data, user=None, agreement=None):
+    """
+    Preserve selected contacts & product+quantity rows on edit or HTTP 400 validation failure.
+    Strictly scopes POSTed Contact IDs to `user`'s eligible contacts (+ existing agreement
+    contacts on edit) to prevent IDOR contact name/code enumeration on forged HTTP 400 POSTs.
+    """
     from catalog.models import Product
 
     selected_contact_items = []
@@ -361,8 +368,17 @@ def _reconstruct_agreement_form_selections(post_data, agreement=None):
             if x.isdigit() and int(x) not in int_cids:
                 int_cids.append(int(x))
         if int_cids:
-            cmap = {c.pk: c for c in Contact.objects.filter(pk__in=int_cids)}
-            for cid in int_cids:
+            existing_cids = {c.pk for c in agreement.all_contacts} if (agreement and agreement.pk) else set()
+            if user is not None:
+                eligible_ids = set(
+                    AgreementService.get_eligible_contacts_qs(user).filter(pk__in=int_cids).values_list('pk', flat=True)
+                )
+                allowed_cids = eligible_ids | existing_cids
+            else:
+                allowed_cids = existing_cids
+            safe_cids = [cid for cid in int_cids if cid in allowed_cids]
+            cmap = {c.pk: c for c in Contact.objects.filter(pk__in=safe_cids)} if safe_cids else {}
+            for cid in safe_cids:
                 c = cmap.get(cid)
                 if c:
                     selected_contact_items.append({
@@ -373,7 +389,14 @@ def _reconstruct_agreement_form_selections(post_data, agreement=None):
         raw_pids = post_data.getlist('product_id[]') or post_data.getlist('product_id')
         raw_qtys = post_data.getlist('product_qty[]') or post_data.getlist('product_qty')
         int_pids = [int(x) for x in raw_pids if str(x).strip().isdigit()]
-        pmap = {p.pk: p for p in Product.objects.filter(pk__in=int_pids)} if int_pids else {}
+        existing_pids = (
+            set(agreement.product_items.values_list('product_id', flat=True))
+            if (agreement and agreement.pk) else set()
+        )
+        pmap = (
+            {p.pk: p for p in Product.objects.filter(pk__in=int_pids).filter(Q(is_active=True) | Q(pk__in=existing_pids))}
+            if int_pids else {}
+        )
         for idx, rpid in enumerate(raw_pids):
             rpid_s = str(rpid or '').strip()
             rqty_s = str(raw_qtys[idx] if idx < len(raw_qtys) else '').strip()
@@ -757,7 +780,7 @@ def agreement_create(request):
                 status_code = 400
         else:
             status_code = 400
-        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(request.POST)
+        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(request.POST, user=request.user)
     else:
         form = AgreementForm(initial={'date': timezone.now().date()}, user=request.user, field_config=field_config, request=request)
         selected_contact_items, submitted_product_items = [], []
@@ -812,10 +835,10 @@ def agreement_edit(request, pk):
                 status_code = 400
         else:
             status_code = 400
-        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(request.POST, agreement=agreement)
+        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(request.POST, user=request.user, agreement=agreement)
     else:
         form = AgreementForm(instance=agreement, user=request.user, field_config=field_config, request=request)
-        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(None, agreement=agreement)
+        selected_contact_items, submitted_product_items = _reconstruct_agreement_form_selections(None, user=request.user, agreement=agreement)
 
     return render(request, 'activities/agreement_form.html', {
         'form': form,

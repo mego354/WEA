@@ -91,6 +91,16 @@ def _extract_target_main_area_ids(target_obj) -> Set[int]:
                 areas.append(rel.area)
             if getattr(rel, 'brick', None):
                 areas.append(rel.brick)
+    # Multi-client Agreements (`related_contacts` M2M)
+    if getattr(target_obj, 'pk', None) and hasattr(target_obj, 'related_contacts'):
+        try:
+            for rel_c in target_obj.related_contacts.select_related('area', 'brick').all():
+                if getattr(rel_c, 'area', None):
+                    areas.append(rel_c.area)
+                if getattr(rel_c, 'brick', None):
+                    areas.append(rel_c.brick)
+        except Exception:
+            pass
     # Related account
     acc = getattr(target_obj, 'account', None)
     if acc is not None:

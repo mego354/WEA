@@ -698,31 +698,57 @@ class FinancialDashboardService:
 
         # ── 4. AGREEMENTS (Contractual Indicators — Never Cash!) ────────────────
         if 'agreements' in effective_active and not vault_ids:
+            from activities.services import AgreementService
             ag_qs = get_scoped_queryset(
                 Agreement.objects.filter(
                     date__gte=sd,
                     date__lte=ed,
                     status__in=('approved', 'done'),
-                ).select_related('customer', 'customer__area', 'customer__area__parent', 'type', 'created_by'),
+                ).select_related('customer', 'customer__area', 'customer__area__parent', 'type', 'created_by')
+                .prefetch_related('related_contacts__area', 'related_contacts__brick'),
                 user, 'agreement', 'view',
             )
             if area_ids:
-                ag_qs = ag_qs.filter(build_contact_area_q(area_ids, prefix='customer'))
+                ag_qs = ag_qs.filter(
+                    build_contact_area_q(area_ids, prefix='customer')
+                    | build_contact_area_q(area_ids, prefix='related_contacts', include_addresses=False)
+                ).distinct()
             if brick_ids:
-                ag_qs = ag_qs.filter(Q(customer__brick_id__in=brick_ids) | Q(customer__area_id__in=brick_ids))
+                ag_qs = ag_qs.filter(
+                    Q(customer__brick_id__in=brick_ids)
+                    | Q(customer__area_id__in=brick_ids)
+                    | Q(related_contacts__brick_id__in=brick_ids)
+                    | Q(related_contacts__area_id__in=brick_ids)
+                ).distinct()
             if resp_ids:
                 ag_qs = ag_qs.filter(created_by_id__in=resp_ids)
             if search:
                 ag_qs = ag_qs.filter(
-                    Q(customer__name__icontains=search) | Q(type__name__icontains=search) | Q(title__icontains=search) | Q(description__icontains=search)
-                )
-            agreements_total = ag_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
-            for row in ag_qs.values('status').annotate(t=Sum('amount')):
+                    Q(customer__name__icontains=search)
+                    | Q(related_contacts__name__icontains=search)
+                    | Q(type__name__icontains=search)
+                    | Q(title__icontains=search)
+                    | Q(description__icontains=search)
+                ).distinct()
+
+            # Aggregate over distinct PKs so multi-client M2M joins never double-count agreement amounts
+            distinct_ag_ids = ag_qs.values('pk').distinct()
+            ag_distinct_qs = Agreement.objects.filter(pk__in=distinct_ag_ids)
+            agreements_total = ag_distinct_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            for row in ag_distinct_qs.values('status').annotate(t=Sum('amount')):
                 agreements_by_status[row['status']] = row['t'] or ZERO
 
             can_view_agreements = has_perm_or_admin(user, 'activities:agreements/view')
             ag_slice = _slice_with_truncation(ag_qs.order_by('-date', '-id'), 200, 'agreements')
             for ag in ag_slice:
+                safe_contacts = AgreementService.build_privacy_safe_contacts(ag, user)
+                if safe_contacts:
+                    cp_name = safe_contacts[0]['name'] if len(safe_contacts) == 1 else f"{safe_contacts[0]['name']} (+{len(safe_contacts) - 1})"
+                else:
+                    cp_name = '-'
+                # Decision Q6 privacy: expose area/location strictly from in-scope contacts only
+                in_scope_locs = [c['area_brick'] for c in safe_contacts if c['in_scope'] and c['area_brick']]
+                loc_str = in_scope_locs[0] if in_scope_locs else '-'
                 unified_rows.append({
                     'tx_date': ag.date,
                     'source': 'agreements',
@@ -731,8 +757,8 @@ class FinancialDashboardService:
                     'category_label': 'مؤشر تعاقدي',
                     'reference': ag.serial_num or f"AGR-{ag.pk}",
                     'detail_url': _safe_url('agreement_detail', ag.pk) if can_view_agreements else '',
-                    'counterparty': f"{ag.customer.name if ag.customer else '-'} ({ag.type.name if ag.type else ag.title})",
-                    'location': ag.customer.area.name if (ag.customer and ag.customer.area) else '-',
+                    'counterparty': f"{cp_name} ({ag.type.name if ag.type else ag.title})",
+                    'location': loc_str,
                     'responsible': (ag.created_by.name or ag.created_by.username) if ag.created_by else '-',
                     'vault_or_method': 'تعاقدي (غير نقدي)',
                     'status_label': ag.get_status_display() if hasattr(ag, 'get_status_display') else ag.status,

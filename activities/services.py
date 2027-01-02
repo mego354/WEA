@@ -4,7 +4,7 @@ import math
 from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 from PIL import Image
 from master_data.gps_utils import calculate_haversine_distance
@@ -2351,8 +2351,9 @@ class AgreementService:
         - In-scope contacts expose full contact metadata (code, account_type, area/brick, mobile).
         - Out-of-scope co-clients expose ONLY legal-party identity (name + code/serial),
           strictly redacting phone, address, area, and brick.
+        - `can_view_contact` additionally enforces `contacts:contacts/view` before linking.
         """
-        from accounts.permissions import get_scoped_queryset, get_visit_eligible_contacts_queryset
+        from accounts.permissions import get_scoped_queryset, get_visit_eligible_contacts_queryset, has_perm_or_admin
         from contacts.models import Contact
 
         contacts = agreement.all_contacts
@@ -2379,6 +2380,10 @@ class AgreementService:
             )
             in_scope_ids = scoped_view | scoped_visit
 
+        viewer_has_contact_view_perm = bool(
+            viewer and viewer.is_authenticated and has_perm_or_admin(viewer, 'contacts:contacts/view')
+        )
+
         rows = []
         for c in contacts:
             in_scope = c.pk in in_scope_ids
@@ -2394,6 +2399,7 @@ class AgreementService:
                 'name': c.name,
                 'code': c.code or f"#{c.serial_num}",
                 'in_scope': in_scope,
+                'can_view_contact': bool(in_scope and viewer_has_contact_view_perm),
                 'account_type': (c.account_type or c.customer_category or '') if in_scope else '',
                 'area_brick': ' / '.join(area_parts) if in_scope else '',
                 'mobile': (c.mobile or c.phone or '') if in_scope else '',
@@ -2474,11 +2480,12 @@ class AgreementService:
         return [contact_map[cid] for cid in ordered_ids if cid in contact_map]
 
     @classmethod
-    def parse_and_validate_products(cls, post_data, field_cfg):
+    def parse_and_validate_products(cls, post_data, field_cfg, existing_agreement=None):
         """
         Parse & validate `product_id[]` + `product_qty[]` pairs.
         Enforces Decision Q5-A: positive whole integers (`>= 1`), no duplicate products,
-        and active catalog products only.
+        and active catalog products only (while allowing already-linked products to remain
+        when editing an existing agreement even if deactivated later).
         Returns `None` when `products` is disabled in settings (preserve historical items!).
         """
         from catalog.models import Product
@@ -2518,8 +2525,13 @@ class AgreementService:
                 raise ValidationError("لا يمكن تكرار نفس المنتج أكثر من مرة داخل نفس الاتفاقية.")
             seen_pids.add(pid)
 
+        existing_pids = set()
+        if existing_agreement and existing_agreement.pk:
+            existing_pids = set(existing_agreement.product_items.values_list('product_id', flat=True))
+
         products_map = {
-            p.pk: p for p in Product.objects.filter(pk__in=seen_pids, is_active=True)
+            p.pk: p
+            for p in Product.objects.filter(pk__in=seen_pids).filter(Q(is_active=True) | Q(pk__in=existing_pids))
         }
         resolved = []
         for order_idx, (pid, qty_str) in enumerate(pairs, start=1):
@@ -2550,20 +2562,43 @@ class AgreementService:
                 agreement.save(update_fields=['customer'])
 
         if products_list is not None:
-            agreement.product_items.all().delete()
-            if products_list:
-                AgreementProductItem.objects.bulk_create([
-                    AgreementProductItem(
-                        agreement=agreement,
-                        product=item['product'],
-                        quantity=item['quantity'],
-                        product_name_snapshot=item['product'].name,
-                        product_sku_snapshot=item['product'].sku_code or '',
-                        product_unit_snapshot=item['product'].unit or '',
-                        order=item['order'],
+            # Preserve historical snapshots for retained products; only delete removed items and create new ones
+            existing_by_pid = {
+                it.product_id: it for it in agreement.product_items.all()
+            }
+            new_pids = {item['product'].pk for item in products_list}
+            removed_ids = [it.pk for pid, it in existing_by_pid.items() if pid not in new_pids]
+            if removed_ids:
+                AgreementProductItem.objects.filter(pk__in=removed_ids).delete()
+
+            to_create = []
+            for item in products_list:
+                pid = item['product'].pk
+                existing_item = existing_by_pid.get(pid)
+                if existing_item is not None:
+                    update_fields = []
+                    if existing_item.quantity != item['quantity']:
+                        existing_item.quantity = item['quantity']
+                        update_fields.append('quantity')
+                    if existing_item.order != item['order']:
+                        existing_item.order = item['order']
+                        update_fields.append('order')
+                    if update_fields:
+                        existing_item.save(update_fields=update_fields)
+                else:
+                    to_create.append(
+                        AgreementProductItem(
+                            agreement=agreement,
+                            product=item['product'],
+                            quantity=item['quantity'],
+                            product_name_snapshot=item['product'].name,
+                            product_sku_snapshot=item['product'].sku_code or '',
+                            product_unit_snapshot=item['product'].unit or '',
+                            order=item['order'],
+                        )
                     )
-                    for item in products_list
-                ])
+            if to_create:
+                AgreementProductItem.objects.bulk_create(to_create)
 
     @classmethod
     @transaction.atomic
@@ -2659,7 +2694,7 @@ class AgreementService:
         orig_description = agreement.description
 
         contacts_list = cls.parse_and_validate_contacts(post_data, user, field_cfg, existing_agreement=agreement)
-        products_list = cls.parse_and_validate_products(post_data, field_cfg)
+        products_list = cls.parse_and_validate_products(post_data, field_cfg, existing_agreement=agreement)
 
         agreement = form.save(commit=False)
         agreement.updated_by = user
@@ -2669,7 +2704,10 @@ class AgreementService:
             agreement.position_id = orig_position_id
             agreement.position_label_snapshot = orig_position_snap
         else:
-            agreement.position_label_snapshot = agreement.position.name if agreement.position_id and agreement.position else ''
+            if agreement.position_id == orig_position_id and orig_position_snap:
+                agreement.position_label_snapshot = orig_position_snap
+            else:
+                agreement.position_label_snapshot = agreement.position.name if agreement.position_id and agreement.position else ''
 
         if not cls._is_enabled(field_cfg, 'amount', True):
             agreement.amount = orig_amount

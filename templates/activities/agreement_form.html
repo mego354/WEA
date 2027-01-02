@@ -38,7 +38,8 @@
 
                     {% if fs.field_key == 'related_contacts' %}
                     <div class="space-y-1.5" data-ag-field="related_contacts" data-required="{% if fs.is_required %}1{% else %}0{% endif %}">
-                        {% url 'customers_search_api' as agr_contacts_search_url %}
+                        {% url 'customers_search_api' as agr_contacts_search_base %}
+                        {% with agr_contacts_search_url=agr_contacts_search_base|add:"?is_customer=1" %}
                         {% if fs.is_required %}
                             {% with c_lbl=fs.label_ar|add:" *" %}
                             {% include 'components/choice_multiselect.html' with component_id='agreement_contacts' field_name='related_contacts' label=c_lbl search_url=agr_contacts_search_url selected_items=selected_contact_items selected_values=selected_contact_ids placeholder='ابحث باسم العميل أو الكود واختر عميلاً أو أكثر...' %}
@@ -46,6 +47,7 @@
                         {% else %}
                             {% include 'components/choice_multiselect.html' with component_id='agreement_contacts' field_name='related_contacts' label=fs.label_ar search_url=agr_contacts_search_url selected_items=selected_contact_items selected_values=selected_contact_ids placeholder='ابحث باسم العميل أو الكود واختر عميلاً أو أكثر...' %}
                         {% endif %}
+                        {% endwith %}
                         {% if fs.help_text %}<p class="text-[11px] text-slate-400">{{ fs.help_text }}</p>{% endif %}
                     </div>
 
@@ -262,7 +264,12 @@
             rmBtn.className = 'p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 min-w-[36px] min-h-[36px] inline-flex items-center justify-center';
             rmBtn.innerHTML = '<span class="material-symbols-outlined text-base">delete</span>';
             rmBtn.addEventListener('click', function () {
-                const chipRm = document.querySelector('#agreement_products_selected_choices_chips button[data-remove-choice="' + CSS.escape(pid) + '"]');
+                const inst = window.ERPChoiceMultiselectInstances && window.ERPChoiceMultiselectInstances.agreement_products;
+                if (inst && typeof inst.removeChip === 'function') {
+                    inst.removeChip(pid);
+                    return;
+                }
+                const chipRm = document.querySelector('#agreement_products_selected_choices_chips button[data-remove-choice="' + (window.CSS && CSS.escape ? CSS.escape(pid) : pid) + '"]');
                 if (chipRm) {
                     chipRm.click();
                 } else {
@@ -327,8 +334,9 @@ function handleAgreementSubmit(e) {
     }
     const qtyInputs = document.querySelectorAll('#agreement-products-rows input[name="product_qty[]"]');
     for (const inp of qtyInputs) {
-        const val = Number(inp.value);
-        if (!Number.isInteger(val) || val < 1) {
+        const raw = String(inp.value || '').trim();
+        const val = Number(raw);
+        if (!/^\d+$/.test(raw) || !Number.isInteger(val) || val < 1) {
             if (window.ERPToast) window.ERPToast.warning('يجب إدخال كمية صحيحة موجبة (1 فأكثر) لكل منتج.');
             inp.focus();
             if (e) e.preventDefault();

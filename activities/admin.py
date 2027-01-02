@@ -62,6 +62,15 @@ class AgreementFieldSettingAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             return ('field_key', 'is_core', 'updated_by', 'updated_at')
         return ('updated_by', 'updated_at')
 
+    def save_model(self, request, obj, form, change):
+        if obj.is_core:
+            obj.is_enabled = True
+            obj.is_required = True
+        elif not obj.is_enabled:
+            obj.is_required = False
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
 
 class AgreementProductItemInline(admin.TabularInline):
     model = AgreementProductItem
@@ -121,6 +130,14 @@ class AgreementAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             bg_color, text_color, label
         )
     status_badge.short_description = "الحالة"
+
+    def save_model(self, request, obj, form, change):
+        if change and 'position' in form.changed_data:
+            obj.position_label_snapshot = obj.position.name if obj.position_id and obj.position else ''
+        elif not change and obj.position_id and not obj.position_label_snapshot:
+            obj.position_label_snapshot = obj.position.name
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
